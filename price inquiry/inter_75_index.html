@@ -1,0 +1,967 @@
+<!-- FULL FRONTEND VERSION: 2026-08-07.5 | VERIFIED: partial quotation workflow + unique source-row IDs + editable/deletable quantities for every editable request + document-level Shipping Mode -->
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ระบบประสานงาน - แผนกต่างประเทศ (75)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone@7.23.9/babel.min.js"></script>
+  <style>
+    body { font-family: 'Sarabun', sans-serif; background-color: #f9fafb; }
+    input[type=number]::-webkit-inner-spin-button, 
+    input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+    input[type=number] { -moz-appearance: textfield; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel" data-presets="react,env">
+    const { useState, useEffect } = React;
+
+    const Icon = ({ name, size = 16, className = '' }) => {
+      const iconMap = {
+        FileText: 'fa-solid fa-file-lines', Clock: 'fa-regular fa-clock', CheckCircle: 'fa-solid fa-circle-check', 
+        XCircle: 'fa-solid fa-circle-xmark', ArrowLeft: 'fa-solid fa-arrow-left', MessageSquare: 'fa-solid fa-message', 
+        DollarSign: 'fa-solid fa-dollar-sign', Building2: 'fa-solid fa-building', Settings: 'fa-solid fa-gear', 
+        Wrench: 'fa-solid fa-wrench', Send: 'fa-solid fa-paper-plane', Loader2: 'fa-solid fa-spinner fa-spin', 
+        Globe: 'fa-solid fa-globe', Plane: 'fa-solid fa-plane', Ship: 'fa-solid fa-ship', Upload: 'fa-solid fa-upload', 
+        Paperclip: 'fa-solid fa-paperclip', Calculator: 'fa-solid fa-calculator', Search: 'fa-solid fa-magnifying-glass', 
+        Lock: 'fa-solid fa-lock', Unlock: 'fa-solid fa-lock-open', Save: 'fa-solid fa-floppy-disk',
+        Plus: 'fa-solid fa-plus', Trash: 'fa-solid fa-trash'
+      };
+      return <i className={`${iconMap[name] || 'fa-solid fa-circle'} ${className}`} style={{ fontSize: `${size}px` }}></i>;
+    };
+
+    const FileText = p => <Icon name="FileText" {...p} />; const Clock = p => <Icon name="Clock" {...p} />; const CheckCircle = p => <Icon name="CheckCircle" {...p} />; const XCircle = p => <Icon name="XCircle" {...p} />; const ArrowLeft = p => <Icon name="ArrowLeft" {...p} />; const MessageSquare = p => <Icon name="MessageSquare" {...p} />; const DollarSign = p => <Icon name="DollarSign" {...p} />; const Building2 = p => <Icon name="Building2" {...p} />; const Settings = p => <Icon name="Settings" {...p} />; const Wrench = p => <Icon name="Wrench" {...p} />; const Send = p => <Icon name="Send" {...p} />; const Loader2 = p => <Icon name="Loader2" {...p} />; const Globe = p => <Icon name="Globe" {...p} />; const Plane = p => <Icon name="Plane" {...p} />; const Ship = p => <Icon name="Ship" {...p} />; const Upload = p => <Icon name="Upload" {...p} />; const Paperclip = p => <Icon name="Paperclip" {...p} />; const Calculator = p => <Icon name="Calculator" {...p} />; const Search = p => <Icon name="Search" {...p} />; const Lock = p => <Icon name="Lock" {...p} />; const Unlock = p => <Icon name="Unlock" {...p} />; const Save = p => <Icon name="Save" {...p} />; const Plus = p => <Icon name="Plus" {...p} />; const Trash = p => <Icon name="Trash" {...p} />;
+
+    const runGoogleScript = (funcName, payload) => {
+      return new Promise((resolve, reject) => {
+        if (typeof google !== 'undefined' && google.script && google.script.run) {
+          google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[funcName](payload);
+        } else {
+          setTimeout(() => resolve({ success: true, data: [] }), 500);
+        }
+      });
+    };
+
+    const normalizeJobNoKey = value => String(value ?? '')
+      .normalize('NFKC')
+      .replace(/[\u200B-\u200D\u2060\uFEFF]/g, '')
+      .replace(/\s+/g, '')
+      .replace(/[‐‑‒–—−]/g, '-')
+      .toUpperCase();
+
+    const getUniqueRequestsByJobNo = requestList => {
+      const seenJobNos = new Set();
+      return (Array.isArray(requestList) ? requestList : []).filter(req => {
+        if (!req) return false;
+        const normalizedJobNo = normalizeJobNoKey(req.id);
+        if (!normalizedJobNo || seenJobNos.has(normalizedJobNo)) return false;
+        seenJobNos.add(normalizedJobNo);
+        return true;
+      });
+    };
+
+    function App() {
+      const [view, setView] = useState('list');
+      const [dashboardTab, setDashboardTab] = useState('quotation');
+      const [searchTerm, setSearchTerm] = useState('');
+      const [statusFilter, setStatusFilter] = useState('');
+      const [requests, setRequests] = useState([]);
+      const [isLoading, setIsLoading] = useState(true);
+      const [selectedReqId, setSelectedReqId] = useState(null);
+
+      const activeRequest = requests.find(r => r.id === selectedReqId);
+      const isDirectDocument = Boolean(activeRequest && (
+        activeRequest.source === 'international_direct' ||
+        normalizeJobNoKey(activeRequest.id).startsWith('INT-')
+      ));
+      const [isUnlocked, setIsUnlocked] = useState(false);
+      const [showUnlockModal, setShowUnlockModal] = useState(false);
+      const [showCancelModal, setShowCancelModal] = useState(false);
+      const [unlockPassword, setUnlockPassword] = useState('');
+
+      const isQuotationEditable = activeRequest && (['รอต่างประเทศ', 'เตรียมส่ง RFQ', 'ต่างประเทศกำลังทำราคา'].includes(activeRequest.status) || isUnlocked);
+      const isRepairEditable = activeRequest && (['รอดำเนินการ', 'เปิดงาน', 'รอต่างประเทศ'].includes(activeRequest.status) || isUnlocked);
+
+      const [logisticsForm, setLogisticsForm] = useState({ 
+        originCountry: '', incoterm: '', mode: 'air_courier', weight: '', width: '', length: '', height: '', forwarderRef: '',
+        packageCount: '', packageLines: [{ id: 'PKG1', qty: '', width: '', length: '', height: '', grossWeight: '' }], stackability: '', tilting: '',
+        inland: '', inlandCur: 'THB', freight: '', freightCur: 'USD', localCharge: '', localChargeCur: 'THB', woodenCrate: '', woodenCrateCur: 'THB', otherCharge: '', otherChargeCur: 'THB', logisticsRemarks: '', volumeRemarks: '' 
+      });
+      
+      const [costDetails, setCostDetails] = useState({}); 
+      const [interNote, setInterNote] = useState('');
+      const [productionLeadTime, setProductionLeadTime] = useState('');
+      const [selectedShippingRoutes, setSelectedShippingRoutes] = useState([]);
+      const [generalReply, setGeneralReply] = useState('');
+      
+      const currencyOptions = ['USD', 'RMB', 'EUR', 'AUD', 'DKK', 'GBP', 'SGD', 'THB', 'CHF', 'PHP'];
+      const SHIPPING_ROUTES = [
+        { label: 'By air -Asia / Australia', min: 15, max: 30 }, { label: 'by air - usa/europe', min: 21, max: 45 },
+        { label: 'By sea - Asia', min: 30, max: 60 }, { label: 'By sea - Europe / Australia', min: 60, max: 90 },
+        { label: 'By sea - USA', min: 60, max: 90 }, { label: 'By sea - LCL - USA', min: 90, max: 120 },
+      ];
+
+      const packageLines = Array.isArray(logisticsForm.packageLines) && logisticsForm.packageLines.length
+        ? logisticsForm.packageLines
+        : [{ id: 'PKG1', qty: logisticsForm.packageCount || 1, width: logisticsForm.width || '', length: logisticsForm.length || '', height: logisticsForm.height || '', grossWeight: logisticsForm.weight || '' }];
+      const packageCount = packageLines.reduce((sum, line) => sum + (parseInt(line.qty, 10) || 0), 0);
+      const totalPackageVolumeCm3 = packageLines.reduce((sum, line) => sum + ((parseInt(line.qty, 10) || 0) * (parseFloat(line.width) || 0) * (parseFloat(line.length) || 0) * (parseFloat(line.height) || 0)), 0);
+      const calcGW = packageLines.reduce((sum, line) => sum + ((parseInt(line.qty, 10) || 0) * (parseFloat(line.grossWeight) || 0)), 0);
+      const cbm = totalPackageVolumeCm3 / 1000000;
+      const volWtDivider = logisticsForm.mode === 'air_cargo' ? 6000 : 5000;
+      const volWt = totalPackageVolumeCm3 / volWtDivider;
+      const chargeableWeight = calcGW > volWt ? calcGW : volWt;
+
+      const updatePackageLine = (id, patch) => setLogisticsForm(prev => ({ ...prev, packageLines: packageLines.map(line => line.id === id ? { ...line, ...patch } : line) }));
+      const addPackageLine = () => setLogisticsForm(prev => ({ ...prev, packageLines: [...packageLines, { id: `PKG${Date.now()}`, qty: '', width: '', length: '', height: '', grossWeight: '' }] }));
+      const removePackageLine = id => {
+        if (packageLines.length > 1) setLogisticsForm(prev => ({ ...prev, packageLines: packageLines.filter(line => line.id !== id) }));
+      };
+
+      useEffect(() => { fetchData(); }, []);
+
+      const fetchData = async () => {
+        setIsLoading(true);
+        try {
+          const result = await runGoogleScript('getRequestsData', '75');
+          setRequests(getUniqueRequestsByJobNo(result?.success ? result.data : []));
+        } 
+        catch (error) {}
+        setIsLoading(false);
+      };
+
+      const updateActiveRequest = patch => {
+        setRequests(prev => prev.map(req => req.id === selectedReqId ? { ...req, ...patch } : req));
+      };
+
+      const updateActiveCustomer = patch => {
+        updateActiveRequest({ customer: { ...(activeRequest?.customer || {}), ...patch } });
+      };
+
+      const updateActiveMachine = patch => {
+        updateActiveRequest({ machine: { ...(activeRequest?.machine || {}), ...patch } });
+      };
+
+      const updateActiveIssue = patch => {
+        updateActiveRequest({ issue: { ...(activeRequest?.issue || {}), ...patch } });
+      };
+
+      const updateDirectPart = (partId, patch) => {
+        updateActiveRequest({
+          parts: (activeRequest?.parts || []).map(part => part.id === partId ? { ...part, ...patch } : part)
+        });
+      };
+
+      const addDirectPart = () => {
+        const partId = `${selectedReqId}_P${Date.now()}`;
+        updateActiveRequest({
+          parts: [...(activeRequest?.parts || []), { id: partId, partNo: '', description: '', qty: '', uom: 'PCS' }]
+        });
+        setCostDetails(prev => ({ ...prev, [partId]: { currency: 'USD', uom: 'PCS', confirmForm: 'รอยืนยัน' } }));
+      };
+
+      const removeDirectPart = partId => {
+        if ((activeRequest?.parts || []).length <= 1) {
+          alert('เอกสารต้องมีรายการสินค้าอย่างน้อย 1 แถว');
+          return;
+        }
+        updateActiveRequest({ parts: activeRequest.parts.filter(part => part.id !== partId) });
+        setCostDetails(prev => {
+          const next = { ...prev };
+          delete next[partId];
+          return next;
+        });
+      };
+
+      const startDirectDocument = async () => {
+        setIsLoading(true);
+        try {
+          const result = await runGoogleScript('processPostRequest', { action: 'createDirectDocument', team: '75' });
+          if (!result?.success || !result.documentNo) throw new Error(result?.message || 'ไม่สามารถสร้างเลขที่เอกสารได้');
+          const partId = `${result.documentNo}_P1`;
+          const request = {
+            id: result.documentNo, type: 'quotation', source: 'international_direct',
+            createdAt: result.data?.createdAt || '',
+            reqDate: result.data?.reqDate || new Date().toISOString().slice(0, 10),
+            status: 'ต่างประเทศกำลังทำราคา', customerCode: '', salesPerson: '',
+            customer: { company: '', projectName: '', businessType: '' },
+            deliveryPlace: '', shippingMethod: '', sales2024: '', sales2025: '', sales2026: '',
+            machine: { brand: '', model: '', sn: '', warranty: '' },
+            issue: { symptom: '', cause: '' }, reasons: '', remarksToInter: '',
+            parts: [{ id: partId, partNo: '', description: '', qty: '', uom: 'PCS' }],
+            logistics: { originCountry: '', incoterm: '', mode: 'sea_fcl', weight: '', width: '', length: '', height: '', packageCount: '', packageLines: [{ id: 'PKG1', qty: '', width: '', length: '', height: '', grossWeight: '' }], stackability: '', tilting: '', forwarderRef: '', inland: '', inlandCur: 'THB', freight: '', freightCur: 'USD', localCharge: '', localChargeCur: 'THB', woodenCrate: '', woodenCrateCur: 'THB', otherCharge: '', otherChargeCur: 'THB', logisticsRemarks: '', volumeRemarks: '' },
+            interNote: '', productionLeadTime: '', selectedShippingRoutes: []
+          };
+          setRequests(prev => [request, ...prev.filter(item => item.id !== request.id)]);
+          setSelectedReqId(request.id);
+          setCostDetails({ [partId]: { currency: 'USD', uom: 'PCS', confirmForm: 'รอยืนยัน' } });
+          setLogisticsForm(request.logistics);
+          setInterNote('');
+          setProductionLeadTime('');
+          setSelectedShippingRoutes([]);
+          setDashboardTab('quotation');
+          setIsUnlocked(false);
+          setView('detail');
+        } catch (error) {
+          alert('สร้างเอกสารไม่สำเร็จ: ' + (error?.message || error));
+        }
+        setIsLoading(false);
+      };
+
+      const fetchCustomsData = async (partId, productName) => {
+        try {
+          const res = await runGoogleScript('processPostRequest', { action: 'getCustoms', keyword: productName });
+          if (res && res.success) {
+            setCostDetails(prev => ({ ...prev, [partId]: { ...prev[partId], translation: res.data.translation, hsCode: res.data.hsCode, dutyPercent: res.data.dutyPercent, formTax: res.data.formTax } }));
+          }
+        } catch (error) {}
+      };
+
+      const handleInternationalSubmit = async (e, targetStatus = 'รอหัวหน้าต่างประเทศอนุมัติ') => {
+        e.preventDefault();
+        const optionalNumber = (value) => {
+          if (value === '' || value === null || value === undefined) return '';
+          const numberValue = Number(value);
+          return Number.isFinite(numberValue) ? numberValue : '';
+        };
+        const prodDays = parseInt(productionLeadTime) || 0;
+        const selectedRoutesDetails = SHIPPING_ROUTES.filter(r => selectedShippingRoutes.includes(r.label));
+        const finalLeadTimeStr = selectedRoutesDetails.length > 0 ? selectedRoutesDetails.map(r => `${r.label}: ${r.min + prodDays}-${r.max + prodDays} Days`).join(', ') : (productionLeadTime ? `${productionLeadTime} Days` : '');
+
+        let updatedPartsList = [];
+        const updatedRequests = requests.map(r => {
+          if (r.id === selectedReqId) {
+            updatedPartsList = (r.parts || []).map(p => {
+              const current = costDetails[p.id] || {};
+              return {
+                ...p,
+                refCode: current.refCode !== undefined ? current.refCode : (p.refCode || ''),
+                partNo: current.partNo !== undefined ? current.partNo : p.partNo,
+                description: current.description !== undefined ? current.description : p.description,
+                factory: current.factory !== undefined ? current.factory : (p.factory || ''),
+                brand: current.brand !== undefined ? current.brand : (p.brand || ''),
+                uom: current.uom || 'PCS',
+                priceYear: current.priceYear !== undefined ? current.priceYear : (p.priceYear || ''),
+                priceType: current.priceType !== undefined ? current.priceType : (p.priceType || ''),
+                confirmForm: current.confirmForm || 'รอยืนยัน',
+                currency: current.currency || 'USD',
+                translation: current.translation || '',
+                priceList: optionalNumber(current.priceList),
+                discount1: optionalNumber(current.discount1),
+                discount2: optionalNumber(current.discount2),
+                discount3: optionalNumber(current.discount3),
+                discount4: optionalNumber(current.discount4),
+                discount5: optionalNumber(current.discount5),
+                otherCharge: optionalNumber(current.otherCharge),
+                otherChargeCur: current.otherChargeCur || 'USD',
+                hsCode: current.hsCode || '',
+                dutyPercent: optionalNumber(current.dutyPercent),
+                formTax: optionalNumber(current.formTax),
+                energyType: current.energyType || '',
+                waterConnection: current.waterConnection || '',
+              };
+            });
+            return { ...r, status: targetStatus, parts: updatedPartsList, logistics: logisticsForm, interNote, productionLeadTime: finalLeadTimeStr, selectedShippingRoutes };
+          }
+          return r;
+        });
+
+        if (!updatedPartsList.length) {
+          alert('กรุณาเหลือรายการสินค้าที่ต้องการทำราคาอย่างน้อย 1 รายการ');
+          return;
+        }
+        const invalidQtyIndex = updatedPartsList.findIndex(part => !Number.isFinite(Number(part.qty)) || Number(part.qty) <= 0);
+        if (invalidQtyIndex >= 0) {
+          alert(`กรุณาระบุจำนวนมากกว่า 0 ในรายการที่ ${invalidQtyIndex + 1}`);
+          return;
+        }
+        
+        try {
+          const saveResult = await runGoogleScript('processPostRequest', { 
+            action: 'updateInternational', team: '75', id: selectedReqId,
+            reqDate: activeRequest.reqDate, customerCode: activeRequest.customerCode,
+            customer: activeRequest.customer?.company, salesPerson: activeRequest.salesPerson,
+            projectName: activeRequest.customer?.projectName, businessType: activeRequest.customer?.businessType,
+            deliveryPlace: activeRequest.deliveryPlace, shippingMethod: activeRequest.shippingMethod,
+            sales2024: activeRequest.sales2024, sales2025: activeRequest.sales2025, sales2026: activeRequest.sales2026,
+            brand: activeRequest.machine?.brand, model: activeRequest.machine?.model,
+            serialNo: activeRequest.machine?.sn, warranty: activeRequest.machine?.warranty,
+            symptom: activeRequest.issue?.symptom, cause: activeRequest.issue?.cause,
+            reasons: activeRequest.reasons, remarksToInter: activeRequest.remarksToInter,
+            refNo: isDirectDocument ? '' : activeRequest.refNo, parts: updatedPartsList, logistics: logisticsForm,
+            interNote: interNote, productionLeadTime: finalLeadTimeStr,
+            selectedShippingRoutes: selectedShippingRoutes, nextStatus: targetStatus,
+            directHeader: isDirectDocument ? { createdAt: activeRequest.createdAt || '' } : null
+          });
+          if (!saveResult || !saveResult.success) throw new Error(saveResult?.message || 'ไม่สามารถบันทึกข้อมูลได้');
+          setRequests(updatedRequests);
+          setView('list');
+          await fetchData();
+        } catch (error) {
+          alert('บันทึกข้อมูลไม่สำเร็จ: ' + (error?.message || error));
+        }
+      };
+
+      const handleManagerAction = async (isApproved) => {
+        const newStatus = isApproved ? 'รอแผนกต้นทุน' : 'เตรียมส่ง RFQ';
+        const remarkMsg = isApproved ? 'หัวหน้าแผนกต่างประเทศตรวจสอบและอนุมัติแล้ว' : 'หัวหน้าแผนกต่างประเทศตีกลับให้แก้ไขข้อมูล';
+        try {
+          const result = await runGoogleScript('processPostRequest', { action: 'updateStatus', team: '75', id: selectedReqId, status: newStatus, replyMessage: remarkMsg });
+          if (!result || !result.success) throw new Error(result?.message || 'ไม่สามารถอัปเดตสถานะได้');
+          const updatedRequests = requests.map(r => r.id === selectedReqId ? { ...r, status: newStatus } : r);
+          setRequests(updatedRequests); setView('list');
+          await fetchData();
+        } catch (error) {
+          alert('ดำเนินการไม่สำเร็จ: ' + (error?.message || error));
+        }
+      };
+
+      const handleGeneralReply = (e) => {
+        e.preventDefault();
+        runGoogleScript('processPostRequest', { action: 'updateStatus', id: selectedReqId, status: 'ตอบกลับแล้ว', replyMessage: generalReply });
+        fetchData(); setView('list');
+      };
+
+      const calculateNetFC = (price, d1, d2, d3, d4, d5) => { let net = price; [d1, d2, d3, d4, d5].forEach(d => { net = net * (1 - (d / 100)); }); return net; };
+      const formatSales = (val) => { if (!val || val === '-') return '-'; const num = Number(val.toString().replace(/,/g, '')); return isNaN(num) ? val : num.toLocaleString('en-US'); };
+
+      const renderCurrencySelect = (value, onChange, disabled) => (
+        <select value={value} onChange={onChange} disabled={disabled} className="p-2 border border-gray-300 rounded text-sm bg-white focus:ring-2 focus:ring-purple-500 outline-none disabled:bg-gray-100 font-bold w-20">
+          {currencyOptions.map(cur => <option key={cur} value={cur}>{cur}</option>)}
+        </select>
+      );
+
+      const salesQuoteReqs = requests.filter(r => r && r.source === 'sales_department');
+      const quoteReqs = requests.filter(r => r && r.type === 'quotation' && r.source !== 'sales_department');
+      const repairReqs = requests.filter(r => r && r.type !== 'quotation');
+      const displayReqs = dashboardTab === 'quotation'
+        ? quoteReqs
+        : (dashboardTab === 'sales_quotation' ? salesQuoteReqs : repairReqs);
+      const statusOptions = [...new Set(displayReqs.map(r => r.status || 'ไม่ระบุสถานะ'))].sort((a, b) => a.localeCompare(b, 'th'));
+      const filteredDisplayReqs = displayReqs.filter(req => {
+        const keyword = searchTerm.trim().toLocaleLowerCase('th');
+        const searchable = [
+          req.id, req.status, req.reqDate, req.date, req.subject, req.refNo, req.salesPerson,
+          req.customer?.company, req.customer?.projectName, req.machine?.brand, req.machine?.model
+        ].filter(Boolean).join(' ').toLocaleLowerCase('th');
+        return (!keyword || searchable.includes(keyword)) &&
+          (!statusFilter || (req.status || 'ไม่ระบุสถานะ') === statusFilter);
+      });
+
+      const getStatusBadgeClass = status => {
+        if (status === 'ยกเลิก') return 'bg-red-100 text-red-800 border-red-200';
+        if (status === 'รอหัวหน้าต่างประเทศอนุมัติ') return 'bg-orange-100 text-orange-800 border-orange-200';
+        if (status === 'ต่างประเทศกำลังทำราคา') return 'bg-blue-100 text-blue-800 border-blue-200';
+        if (status === 'ตอบกลับแล้ว' || status === 'ปิดงาน') return 'bg-green-100 text-green-800 border-green-200';
+        return 'bg-yellow-100 text-yellow-800 border-yellow-200';
+      };
+
+      const formatDashboardDate = value => {
+        if (!value) return '-';
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: 'numeric' });
+      };
+
+      const openRequest = req => {
+        setSelectedReqId(req.id); setIsUnlocked(false);
+        if(req.type === 'quotation') {
+          const loadedLogistics = req.logistics || { originCountry: '', incoterm: '', mode: 'sea_fcl' };
+          setLogisticsForm({ ...loadedLogistics, packageLines: Array.isArray(loadedLogistics.packageLines) && loadedLogistics.packageLines.length ? loadedLogistics.packageLines : [{ id: 'PKG1', qty: loadedLogistics.packageCount || (loadedLogistics.width && loadedLogistics.length && loadedLogistics.height ? 1 : ''), width: loadedLogistics.width || '', length: loadedLogistics.length || '', height: loadedLogistics.height || '', grossWeight: loadedLogistics.weight || '' }] });
+          const details = {};
+          (req.parts || []).forEach(p => {
+            details[p.id] = { refCode: p.refCode || '', partNo: p.partNo, description: p.description, factory: p.factory || '', brand: p.brand || '', uom: p.uom || 'PCS', priceYear: p.priceYear || '', priceType: p.priceType || '', confirmForm: p.confirmForm || 'รอยืนยัน', currency: p.currency || 'USD', translation: p.translation, priceList: p.priceList, discount1: p.discount1, discount2: p.discount2, discount3: p.discount3, discount4: p.discount4, discount5: p.discount5, otherCharge: p.otherCharge, otherChargeCur: p.otherChargeCur || 'USD', hsCode: p.hsCode, dutyPercent: p.dutyPercent, formTax: p.formTax, energyType: p.energyType || '', waterConnection: p.waterConnection || '' };
+          });
+          setCostDetails(details); setInterNote(req.interNote || '');
+          let prodDaysVal = ''; if (req.productionLeadTime) { const match = req.productionLeadTime.match(/(\d+)/); if (match) prodDaysVal = match[0]; }
+          setProductionLeadTime(prodDaysVal); setSelectedShippingRoutes(req.selectedShippingRoutes || []);
+        } else { setGeneralReply(req.replyMessage || ''); }
+        setView('detail');
+      };
+
+      return (
+        <div className="min-h-screen text-gray-800 flex flex-col">
+          <nav className="bg-[#1e3a8a] text-white shadow-md p-4 sticky top-0 z-10 flex-shrink-0">
+            <div className="max-w-[1600px] w-[98%] mx-auto flex justify-between items-center">
+              <div className="flex items-center gap-3 text-xl font-bold">
+                <Globe className="text-blue-300" size={28} /> <span>ระบบประสานงาน (แผนกต่างประเทศ ทีม 75)</span>
+              </div>
+            </div>
+          </nav>
+
+          <main className="max-w-[1600px] w-[98%] mx-auto p-4 md:p-6 mt-2 flex-1 flex flex-col">
+            {view === 'list' && (
+              <div className="flex flex-col md:flex-row gap-6 h-full animate-in fade-in items-start">
+                <div className="w-full md:w-64 lg:w-72 flex-shrink-0">
+                  <div className="bg-white rounded-xl shadow-sm border border-gray-200 sticky top-24 overflow-hidden">
+                    <div className="p-4 border-b border-gray-100 bg-gray-50/50 flex items-center justify-between">
+                      <h2 className="font-bold text-gray-800 flex items-center gap-2"><FileText className="text-blue-600" size={18}/> หมวดหมู่งาน (Inbox)</h2>
+                    </div>
+                    <ul className="p-3 space-y-2">
+                      <li><button onClick={() => { setDashboardTab('quotation'); setStatusFilter(''); }} className={`w-full flex items-center justify-between px-4 py-3 rounded-lg font-bold border ${dashboardTab === 'quotation' ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-white border-transparent text-gray-600 hover:bg-gray-50'}`}><span className="flex items-center gap-3"><DollarSign size={18}/> งานขอราคา</span><span className={`text-xs py-0.5 px-2.5 rounded-full border ${dashboardTab === 'quotation' ? 'bg-blue-100 border-blue-300 text-blue-800' : 'bg-gray-100 border-gray-200'}`}>{quoteReqs.length}</span></button></li>
+                      <li><button onClick={() => { setDashboardTab('sales_quotation'); setStatusFilter(''); }} className={`w-full flex items-center justify-between px-4 py-3 rounded-lg font-bold border ${dashboardTab === 'sales_quotation' ? 'bg-violet-50 border-violet-200 text-violet-700' : 'bg-white border-transparent text-gray-600 hover:bg-gray-50'}`}><span className="flex items-center gap-3"><Building2 size={18}/> งานขอราคาแผนกขาย</span><span className={`text-xs py-0.5 px-2.5 rounded-full border ${dashboardTab === 'sales_quotation' ? 'bg-violet-100 border-violet-300 text-violet-800' : 'bg-gray-100 border-gray-200'}`}>{salesQuoteReqs.length}</span></button></li>
+                      <li><button onClick={() => { setDashboardTab('repair'); setStatusFilter(''); }} className={`w-full flex items-center justify-between px-4 py-3 rounded-lg font-bold border ${dashboardTab === 'repair' ? 'bg-orange-50 border-orange-200 text-orange-700' : 'bg-white border-transparent text-gray-600 hover:bg-gray-50'}`}><span className="flex items-center gap-3"><Wrench size={18}/> งานแจ้งปัญหา</span><span className={`text-xs py-0.5 px-2.5 rounded-full border ${dashboardTab === 'repair' ? 'bg-orange-100 border-orange-300 text-orange-800' : 'bg-gray-100 border-gray-200'}`}>{repairReqs.length}</span></button></li>
+                    </ul>
+                  </div>
+                </div>
+
+                <div className="flex-1 w-full min-w-0">
+                  <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 bg-white p-5 rounded-xl shadow-sm border border-gray-200 mb-4">
+                    <div>
+                      <h1 className="text-xl font-bold text-gray-800">{dashboardTab === 'quotation' ? <span className="text-blue-600">รายการงานขอราคา (Quotations)</span> : dashboardTab === 'sales_quotation' ? <span className="text-violet-600">รายการงานขอราคาจากแผนกขาย</span> : <span className="text-orange-600">รายการแจ้งซ่อม / ปัญหา (Repairs & Issues)</span>}</h1>
+                      <p className="text-sm text-gray-500 mt-1">แสดง {filteredDisplayReqs.length} จาก {displayReqs.length} รายการ</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {dashboardTab !== 'sales_quotation' && <button onClick={startDirectDocument} disabled={isLoading} className="bg-emerald-50 hover:bg-emerald-100 disabled:opacity-60 text-emerald-700 border border-emerald-300 px-4 py-2 rounded-lg font-bold flex items-center justify-center gap-2 shadow-sm"><Plus size={16}/> สร้างฟอร์มด่วน</button>}
+                      <button onClick={fetchData} className="bg-gray-50 hover:bg-gray-100 text-gray-600 px-4 py-2 rounded-lg font-medium flex items-center justify-center gap-2 border shadow-sm">{isLoading ? <Loader2 size={16} className="animate-spin" /> : <Clock size={16}/>} โหลดล่าสุด</button>
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+                    <div className="p-4 border-b border-gray-200 bg-gray-50 grid grid-cols-1 lg:grid-cols-[minmax(280px,1fr)_240px_auto] gap-3">
+                      <div className="relative">
+                        <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"/>
+                        <input type="search" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} placeholder="ค้นหาเลขที่งาน ลูกค้า แบรนด์ รุ่น หรือ Ref No." className="w-full h-10 pl-10 pr-3 border border-gray-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-blue-500"/>
+                      </div>
+                      <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="h-10 px-3 border border-gray-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-blue-500">
+                        <option value="">ทุกสถานะ</option>
+                        {statusOptions.map(status => <option key={status} value={status}>{status}</option>)}
+                      </select>
+                      <button type="button" onClick={() => { setSearchTerm(''); setStatusFilter(''); }} className="h-10 px-4 border border-gray-300 rounded-lg bg-white text-gray-600 font-bold hover:bg-gray-100">ล้างตัวกรอง</button>
+                    </div>
+
+                    {isLoading ? (
+                      <div className="flex flex-col items-center justify-center py-20 text-blue-600"><Loader2 className="animate-spin mb-4" size={40} /><p className="font-bold">กำลังโหลดข้อมูล...</p></div>
+                    ) : filteredDisplayReqs.length === 0 ? (
+                      <div className="text-center py-20 text-gray-400"><Search size={42} className="mx-auto mb-4 opacity-40" /><p className="font-bold text-lg">ไม่พบรายการที่ตรงกับเงื่อนไข</p></div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[1040px] text-sm">
+                          <thead className="bg-slate-100 text-slate-600">
+                            <tr><th className="px-4 py-3 text-left">เลขที่งาน</th><th className="px-4 py-3 text-left">วันที่</th><th className="px-4 py-3 text-left">ลูกค้า / โปรเจค</th><th className="px-4 py-3 text-left">สินค้า / เครื่อง</th><th className="px-4 py-3 text-left">สถานะ</th><th className="px-4 py-3 text-center">ดำเนินการ</th></tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-200">
+                            {filteredDisplayReqs.map(req => (
+                              <tr key={req.id} onClick={() => openRequest(req)} className={`cursor-pointer transition-colors hover:bg-blue-50/60 ${req.status === 'ยกเลิก' ? 'bg-red-50/50 text-gray-500' : 'bg-white'}`}>
+                                <td className="px-4 py-3"><div className="font-mono font-bold text-slate-700">{req.id}</div><div className="text-xs text-gray-400 mt-1">{req.refNo || '-'}</div></td>
+                                <td className="px-4 py-3 whitespace-nowrap text-gray-600">{formatDashboardDate(req.reqDate || req.date || req.createdAt)}</td>
+                                <td className="px-4 py-3"><div className="font-bold text-gray-800">{req.customer?.company || req.subject || '-'}</div><div className="text-xs text-gray-500 mt-1">{req.customer?.projectName || req.salesPerson || '-'}</div></td>
+                                <td className="px-4 py-3"><div className="font-medium text-gray-700">{[req.machine?.brand, req.machine?.model].filter(Boolean).join(' ') || '-'}</div><div className="text-xs text-gray-500 mt-1">{req.source === 'sales_department' ? 'งานขอราคาจากแผนกขาย' : (req.type === 'quotation' ? 'งานขอราคา' : 'งานแจ้งปัญหา')}</div></td>
+                                <td className="px-4 py-3"><span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold border ${getStatusBadgeClass(req.status)}`}>{req.status === 'รอหัวหน้าต่างประเทศอนุมัติ' && <Lock size={10} className="mr-1"/>}{req.status === 'รอหัวหน้าต่างประเทศอนุมัติ' ? 'รอหัวหน้าแผนกตรวจสอบ' : (req.status || 'ไม่ระบุสถานะ')}</span></td>
+                                <td className="px-4 py-3 text-center"><button type="button" onClick={e => { e.stopPropagation(); openRequest(req); }} className="px-3 py-1.5 rounded-lg border border-blue-200 text-blue-700 bg-blue-50 font-bold hover:bg-blue-100">เปิดงาน</button></td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {view === 'detail' && activeRequest && (
+              <div className="w-full mx-auto pb-10">
+                <div className="flex items-center justify-between mb-4">
+                  <button onClick={() => setView('list')} className="flex items-center gap-2 bg-white border px-4 py-2 rounded-lg font-bold hover:bg-gray-50"><ArrowLeft size={16} /> กลับหน้าหลัก</button>
+                  <div className="flex items-center gap-3">
+                    {activeRequest && !['รอต่างประเทศ', 'เตรียมส่ง RFQ', 'ต่างประเทศกำลังทำราคา', 'ยกเลิก'].includes(activeRequest.status) && !isUnlocked && (
+                      <button onClick={() => { setShowUnlockModal(true); setUnlockPassword(''); }} className="bg-slate-800 text-white px-3 py-1.5 rounded-md text-xs font-bold shadow-sm hover:bg-slate-700 transition-colors">
+                        <Lock size={12} className="inline mr-1"/> ปลดล็อกโดยหัวหน้า
+                      </button>
+                    )}
+                    {isUnlocked && <span className="bg-green-100 text-green-700 px-3 py-1.5 rounded-md text-xs font-bold border border-green-200 shadow-inner"><Unlock size={12} className="inline mr-1"/> โหมดแก้ไขข้อมูล (เจ้าหน้าที่)</span>}
+                    <span className="text-sm font-mono text-gray-500 bg-gray-100 px-3 py-1 rounded border">Job No: {activeRequest.id}</span>
+                  </div>
+                </div>
+
+                {activeRequest.type === 'quotation' && (
+                  <>
+                    {isDirectDocument && isQuotationEditable && (
+                      <div className="bg-blue-50 border border-blue-200 rounded-xl p-5 mb-6 shadow-sm">
+                        <div className="flex items-center justify-between gap-3 mb-4">
+                          <h3 className="font-bold text-blue-900 flex items-center gap-2"><FileText size={18}/> ข้อมูลเอกสารที่แผนกต่างประเทศสร้างเอง</h3>
+                          <span className="font-mono text-sm font-bold text-blue-800 bg-white border border-blue-200 rounded px-3 py-1">{activeRequest.id}</span>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          <div><label className="block text-xs font-bold text-slate-600 mb-1">วันที่ขอราคา</label><input type="date" value={activeRequest.reqDate || ''} onChange={e=>updateActiveRequest({reqDate:e.target.value})} className="w-full p-2 border rounded bg-white"/></div>
+                          <div><label className="block text-xs font-bold text-slate-600 mb-1">ชื่อลูกค้า</label><input value={activeRequest.customer?.company || ''} onChange={e=>updateActiveCustomer({company:e.target.value})} className="w-full p-2 border rounded bg-white" placeholder="ระบุชื่อลูกค้า"/></div>
+                          <div><label className="block text-xs font-bold text-slate-600 mb-1">ชื่อพนักงานขาย / ผู้ขอราคา</label><input value={activeRequest.salesPerson || ''} onChange={e=>updateActiveRequest({salesPerson:e.target.value})} className="w-full p-2 border rounded bg-white" placeholder="ระบุชื่อพนักงานขายหรือผู้ขอราคา"/></div>
+                        </div>
+                      </div>
+                    )}
+                    {!isDirectDocument && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+                      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden flex flex-col">
+                        <div className="bg-gray-50 px-4 py-3 border-b border-gray-200 flex items-center gap-2">
+                          <Building2 size={18} className="text-gray-600"/> <h3 className="font-bold text-gray-800">ข้อมูลลูกค้าและโปรเจค</h3>
+                        </div>
+                        <div className="p-5 flex-1">
+                          <ul className="space-y-3 text-sm">
+                            <li className="flex justify-between"><span className="text-gray-500">รหัสลูกค้า:</span> <span className="font-medium text-gray-900">{activeRequest.customerCode || '-'}</span></li>
+                            <li className="flex justify-between"><span className="text-gray-500">ลูกค้า:</span> <span className="font-bold text-gray-900 text-right">{activeRequest.customer?.company || '-'}</span></li>
+                            <li className="flex justify-between"><span className="text-gray-500">พนักงานขาย:</span> <span className="font-medium text-gray-900 text-right">{activeRequest.salesPerson || '-'}</span></li>
+                            <li className="flex justify-between"><span className="text-gray-500">โปรเจค:</span> <span className="font-medium text-gray-900 text-right">{activeRequest.customer?.projectName || '-'}</span></li>
+                            <li className="flex justify-between"><span className="text-gray-500">สถานที่จัดส่ง:</span> <span className="font-bold text-gray-900 text-right">{activeRequest.deliveryPlace || '-'}</span></li>
+                            <li className="flex justify-between"><span className="text-gray-500">การจัดส่ง:</span> <span className="font-medium text-gray-900 text-right">{activeRequest.shippingMethod || '-'}</span></li>
+                            <li className="flex justify-between"><span className="text-gray-500">Ref No:</span> <span className="font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">{activeRequest.refNo || '-'}</span></li>
+                            
+                            <div className="pt-3 mt-2 border-t border-gray-100">
+                              <li className="flex justify-between mb-2"><span className="text-gray-500">Sales '24:</span> <span className="font-bold text-blue-600">{formatSales(activeRequest.sales2024)}</span></li>
+                              <li className="flex justify-between mb-2"><span className="text-gray-500">Sales '25:</span> <span className="font-bold text-blue-600">{formatSales(activeRequest.sales2025)}</span></li>
+                              <li className="flex justify-between mb-2"><span className="text-gray-500">Sales '26:</span> <span className="font-bold text-blue-600">{formatSales(activeRequest.sales2026)}</span></li>
+                            </div>
+                          </ul>
+                        </div>
+                      </div>
+
+                      <div className="bg-[#fffdfa] rounded-xl border border-[#e8cbae] shadow-sm overflow-hidden flex flex-col">
+                        <div className="bg-[#faf3eb] px-4 py-3 border-b border-[#e8cbae] flex items-center gap-2">
+                          <Wrench size={18} className="text-[#a05a2c]"/> <h3 className="font-bold text-[#a05a2c]">ข้อมูลเครื่องจักรและอาการเสีย (TECH INFO)</h3>
+                        </div>
+                        <div className="p-5 flex-grow flex flex-col">
+                          <div className="grid grid-cols-2 gap-4 bg-white p-4 rounded-lg border border-orange-100 mb-4">
+                            <div><span className="text-[#c57b3c] block text-xs mb-1">ยี่ห้อ:</span><span className="font-bold text-gray-800 text-base">{activeRequest.machine?.brand || '-'}</span></div>
+                            <div><span className="text-[#c57b3c] block text-xs mb-1">รุ่น:</span><span className="font-bold text-gray-800 text-base">{activeRequest.machine?.model || '-'}</span></div>
+                            <div><span className="text-[#c57b3c] block text-xs mb-1">S/N:</span><span className="font-bold text-gray-800">{activeRequest.machine?.sn || '-'}</span></div>
+                            <div><span className="text-[#c57b3c] block text-xs mb-1">ประกัน:</span><span className="font-bold text-red-600">{activeRequest.machine?.warranty || '-'}</span></div>
+                          </div>
+                          
+                          <div className="mb-4">
+                            <p className="font-bold text-gray-800 mb-1">อาการที่พบ:</p>
+                            <p className="text-red-600 text-sm leading-relaxed">{activeRequest.issue?.symptom || '-'}</p>
+                          </div>
+                          <div>
+                            <p className="font-bold text-gray-800 mb-1">สาเหตุ:</p>
+                            <p className="text-gray-600 text-sm leading-relaxed">{activeRequest.issue?.cause || '-'}</p>
+                          </div>
+
+                          <div className="mt-auto pt-4 border-t border-orange-100 space-y-3">
+                            <div>
+                              <p className="font-bold text-gray-800 mb-1">เหตุผลการขอราคา:</p>
+                              <p className="text-gray-600 text-sm whitespace-pre-line">{activeRequest.reasons || '-'}</p>
+                            </div>
+                            <div>
+                              <p className="font-bold text-gray-800 mb-1">หมายเหตุถึงต่างประเทศ:</p>
+                              <p className="text-gray-600 text-sm whitespace-pre-line">{activeRequest.remarksToInter || '-'}</p>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    )}
+
+                    <div className="bg-purple-50/20 border border-purple-200 rounded-xl mb-6 shadow-sm overflow-hidden">
+                      <div className="bg-purple-100 px-5 py-3 font-bold text-purple-900 border-b border-purple-200 flex items-center justify-between">
+                        <div className="flex items-center gap-2"><Plane size={18}/> ข้อมูลการขนส่งและหลักฐานค่าเฟรท (Logistics Per Shipment)</div>
+                        <div className="text-xs font-normal text-purple-700 bg-purple-50 px-2 py-1 rounded border border-purple-200">ระบุข้อมูลรวม ระบบจะนำไปกระจายให้แต่ละชิ้นอัตโนมัติ</div>
+                      </div>
+                      <div className="p-5 bg-white grid grid-cols-1 lg:grid-cols-12 gap-6">
+                        <div className="lg:col-span-5 space-y-4">
+                          <div className="flex flex-wrap items-end gap-3">
+                            <div className="w-full sm:w-32">
+                              <label className="block text-[11px] font-bold text-slate-500 mb-1 uppercase">ประเทศ (Origin)</label>
+                              <input type="text" placeholder="e.g. France" value={logisticsForm.originCountry} onChange={e => setLogisticsForm({...logisticsForm, originCountry: e.target.value})} disabled={!isQuotationEditable} className="w-full p-2 border border-gray-300 rounded focus:ring-2 focus:ring-purple-500 outline-none disabled:bg-gray-50 text-sm"/>
+                            </div>
+                            <div className="w-full sm:w-24">
+                              <label className="block text-[11px] font-bold text-slate-500 mb-1 uppercase">Incoterm</label>
+                              <input type="text" placeholder="EXW" value={logisticsForm.incoterm} onChange={e => setLogisticsForm({...logisticsForm, incoterm: e.target.value})} disabled={!isQuotationEditable} className="w-full p-2 border border-gray-300 rounded focus:ring-2 focus:ring-purple-500 outline-none disabled:bg-gray-50 text-sm uppercase"/>
+                            </div>
+                            <div className="flex-1 min-w-[200px]">
+                              <label className="block text-[11px] font-bold text-slate-500 mb-1 uppercase">Shipping Mode</label>
+                              <div className="flex flex-wrap gap-1">
+                                {['air_courier', 'air_cargo', 'sea_lcl', 'sea_fcl'].map(mode => (
+                                  <label key={mode} className={`flex items-center justify-center flex-1 min-w-[80px] gap-1 px-2 py-2 border rounded cursor-pointer transition-colors text-[11px] whitespace-nowrap ${isQuotationEditable ? 'hover:bg-slate-50' : ''} ${logisticsForm.mode === mode ? 'bg-purple-50 border-purple-300 text-purple-700 font-bold shadow-sm' : 'border-gray-200 text-gray-600'}`}>
+                                    <input type="radio" name="shipMode" value={mode} checked={logisticsForm.mode === mode} disabled={!isQuotationEditable} onChange={e => setLogisticsForm({...logisticsForm, mode: e.target.value})} className="hidden"/>
+                                    {mode.includes('air') ? <Plane size={12}/> : <Ship size={12}/>}
+                                    {mode.replace('_', ' ').toUpperCase()}
+                                  </label>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                          
+                          <div className="rounded-lg border border-purple-200 overflow-hidden">
+                            <div className="px-3 py-2 bg-purple-50 flex items-center justify-between"><span className="text-xs font-bold text-purple-800">Package Dimensions (รองรับหลายขนาด)</span><button type="button" onClick={addPackageLine} disabled={!isQuotationEditable} className="text-[11px] font-bold px-2 py-1 rounded bg-white border border-purple-300 text-purple-700 disabled:opacity-50"><Plus size={10}/> เพิ่มขนาดกล่อง</button></div>
+                            <div className="p-2 space-y-2">{packageLines.map((line, index) => (
+                              <div key={line.id} className="grid grid-cols-[34px_60px_1fr_1fr_1fr_1fr_28px] gap-2 items-end">
+                                <span className="text-[11px] text-center text-slate-500 pb-2">#{index + 1}</span>
+                                <div><label className="block text-[10px] text-slate-500">จำนวน</label><input type="number" min="0" value={line.qty ?? ''} onChange={e=>updatePackageLine(line.id,{qty:e.target.value})} disabled={!isQuotationEditable} className="w-full p-2 border rounded text-sm"/></div>
+                                <div><label className="block text-[10px] text-slate-500">W (cm)</label><input type="number" min="0" value={line.width ?? ''} onChange={e=>updatePackageLine(line.id,{width:e.target.value})} disabled={!isQuotationEditable} className="w-full p-2 border rounded text-sm"/></div>
+                                <div><label className="block text-[10px] text-slate-500">L (cm)</label><input type="number" min="0" value={line.length ?? ''} onChange={e=>updatePackageLine(line.id,{length:e.target.value})} disabled={!isQuotationEditable} className="w-full p-2 border rounded text-sm"/></div>
+                                <div><label className="block text-[10px] text-slate-500">H (cm)</label><input type="number" min="0" value={line.height ?? ''} onChange={e=>updatePackageLine(line.id,{height:e.target.value})} disabled={!isQuotationEditable} className="w-full p-2 border rounded text-sm"/></div>
+                                <div><label className="block text-[10px] text-slate-500">GW/Unit (KG)</label><input type="number" min="0" value={line.grossWeight ?? ''} onChange={e=>updatePackageLine(line.id,{grossWeight:e.target.value})} disabled={!isQuotationEditable} className="w-full p-2 border rounded text-sm"/></div>
+                                <button type="button" onClick={()=>removePackageLine(line.id)} disabled={!isQuotationEditable || packageLines.length <= 1} className="p-2 text-red-500 disabled:opacity-20"><Trash size={12}/></button>
+                              </div>
+                            ))}</div>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div><label className="block text-[11px] font-bold text-slate-500 mb-1">Stackable</label><select value={logisticsForm.stackability||''} onChange={e=>setLogisticsForm({...logisticsForm,stackability:e.target.value})} disabled={!isQuotationEditable} className="w-full p-2 border rounded text-sm"><option value="">เลือก...</option><option value="Stackable">Stackable</option><option value="Non stackable">Non stackable</option></select></div>
+                            <div><label className="block text-[11px] font-bold text-slate-500 mb-1">Tilting</label><select value={logisticsForm.tilting||''} onChange={e=>setLogisticsForm({...logisticsForm,tilting:e.target.value})} disabled={!isQuotationEditable} className="w-full p-2 border rounded text-sm"><option value="">เลือก...</option><option value="Tilting">Tilting</option><option value="No tilting">No tilting</option></select></div>
+                          </div>
+
+                          <div className="bg-purple-50/50 p-3 rounded-lg border border-purple-100 flex gap-4 mt-3 justify-between items-center">
+                            <div><span className="text-[10px] text-purple-600 block">Packages:</span><span className="font-bold text-purple-900 text-sm">{packageCount}</span></div>
+                            <div><span className="text-[10px] text-purple-600 block">Volume:</span><span className="font-bold text-purple-900 text-sm">{cbm.toFixed(4)} CBM</span></div>
+                            <div><span className="text-[10px] text-purple-600 block">Vol. Wt (Air):</span><span className="font-bold text-purple-900 text-sm">{volWt.toFixed(2)} KG</span></div>
+                            <div className="border-l border-purple-200 pl-4 text-right"><span className="text-[10px] text-purple-800 font-bold block">Chargeable Wt:</span><span className="text-lg font-extrabold text-purple-900">{logisticsForm.mode.includes('air') ? chargeableWeight.toFixed(2) + ' KG' : cbm.toFixed(4) + ' CBM'}</span></div>
+                          </div>
+                          
+                          <div className="mt-2">
+                            <textarea rows="3" placeholder="หมายเหตุ Volume / น้ำหนักเพิ่มเติม..." value={logisticsForm.volumeRemarks} onChange={e => setLogisticsForm({...logisticsForm, volumeRemarks: e.target.value})} disabled={!isQuotationEditable} className="w-full p-2 border border-gray-300 rounded focus:ring-2 focus:ring-purple-500 outline-none disabled:bg-gray-50 text-sm"></textarea>
+                          </div>
+                        </div>
+
+                        <div className="lg:col-span-7 border-t lg:border-t-0 lg:border-l border-gray-200 pt-4 lg:pt-0 lg:pl-6 flex flex-col justify-between">
+                          <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 shadow-inner h-full flex flex-col">
+                            <div className="flex items-center justify-between mb-3">
+                              <div className="text-sm font-bold text-slate-700 flex items-center gap-2"><Calculator size={16} className="text-slate-500"/> รายละเอียดค่าใช้จ่ายขนส่ง (Freight Cost Breakdown)</div>
+                              <div className="text-[10px] text-slate-500 bg-white px-2 py-1 rounded border">ระบุยอดเงินและเลือกสกุลเงินให้ถูกต้อง</div>
+                            </div>
+
+                            <div className="flex flex-col sm:flex-row gap-3 mb-4 pb-3 border-b border-gray-200">
+                              <div className="flex-1">
+                                <label className="block text-[11px] font-bold text-slate-500 mb-1 flex items-center gap-1"><Paperclip size={12}/> Forwarder Quotation Ref.</label>
+                                <input type="text" placeholder="e.g. DHL-2026-001" value={logisticsForm.forwarderRef} onChange={e => setLogisticsForm({...logisticsForm, forwarderRef: e.target.value})} disabled={!isQuotationEditable} className="w-full p-2 border border-gray-300 rounded text-sm bg-white focus:ring-2 focus:ring-purple-500 outline-none disabled:bg-gray-100"/>
+                              </div>
+                              <div className="sm:w-28">
+                                <label className="block text-[11px] font-bold text-slate-500 mb-1 invisible">Upload</label>
+                                <label className={`flex items-center justify-center gap-1 w-full p-2 border border-purple-300 rounded text-purple-700 text-xs font-bold transition-colors ${isQuotationEditable ? 'bg-purple-50 cursor-pointer hover:bg-purple-100' : 'bg-gray-100 cursor-not-allowed opacity-60'} h-[38px]`}>
+                                  <Upload size={14}/> แนบไฟล์ <input type="file" className="hidden" disabled={!isQuotationEditable} />
+                                </label>
+                              </div>
+                            </div>
+                            
+                            <div className="space-y-3 flex-grow">
+                              <div className="flex items-center gap-2">
+                                <label className="block text-[11px] font-bold text-slate-500 w-28">Inland (ค่ารถต้นทาง)</label>
+                                {renderCurrencySelect(logisticsForm.inlandCur, e => setLogisticsForm({...logisticsForm, inlandCur: e.target.value}), !isQuotationEditable)}
+                                <input type="number" step="0.01" value={logisticsForm.inland !== undefined ? logisticsForm.inland : ''} onChange={e => setLogisticsForm({...logisticsForm, inland: e.target.value})} disabled={!isQuotationEditable} className="flex-1 p-2 border border-gray-300 rounded text-sm text-right focus:ring-2 focus:ring-purple-500 outline-none disabled:bg-gray-100"/>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <label className="block text-[11px] font-bold text-slate-500 w-28">Freight (ค่าระวาง)</label>
+                                {renderCurrencySelect(logisticsForm.freightCur, e => setLogisticsForm({...logisticsForm, freightCur: e.target.value}), !isQuotationEditable)}
+                                <input type="number" step="0.01" value={logisticsForm.freight !== undefined ? logisticsForm.freight : ''} onChange={e => setLogisticsForm({...logisticsForm, freight: e.target.value})} disabled={!isQuotationEditable} className="flex-1 p-2 border border-gray-300 rounded text-sm text-right text-blue-700 font-medium focus:ring-2 focus:ring-purple-500 outline-none disabled:bg-gray-100"/>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <label className="block text-[11px] font-bold text-slate-500 w-28">Local Chg. (ปลายทาง)</label>
+                                {renderCurrencySelect(logisticsForm.localChargeCur, e => setLogisticsForm({...logisticsForm, localChargeCur: e.target.value}), !isQuotationEditable)}
+                                <input type="number" step="0.01" value={logisticsForm.localCharge !== undefined ? logisticsForm.localCharge : ''} onChange={e => setLogisticsForm({...logisticsForm, localCharge: e.target.value})} disabled={!isQuotationEditable} className="flex-1 p-2 border border-gray-300 rounded text-sm text-right focus:ring-2 focus:ring-purple-500 outline-none disabled:bg-gray-100"/>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <label className="block text-[11px] font-bold text-slate-500 w-28">ค่าตอกลังไม้ (Crate)</label>
+                                {renderCurrencySelect(logisticsForm.woodenCrateCur, e => setLogisticsForm({...logisticsForm, woodenCrateCur: e.target.value}), !isQuotationEditable)}
+                                <input type="number" step="0.01" value={logisticsForm.woodenCrate !== undefined ? logisticsForm.woodenCrate : ''} onChange={e => setLogisticsForm({...logisticsForm, woodenCrate: e.target.value})} disabled={!isQuotationEditable} className="flex-1 p-2 border border-gray-300 rounded text-sm text-right text-amber-700 focus:ring-2 focus:ring-purple-500 outline-none disabled:bg-gray-100"/>
+                              </div>
+                              <div className="flex items-center gap-2 border-t border-slate-200 pt-3">
+                                <label className="block text-[11px] font-bold text-slate-500 w-28">Other Charge</label>
+                                {renderCurrencySelect(logisticsForm.otherChargeCur, e => setLogisticsForm({...logisticsForm, otherChargeCur: e.target.value}), !isQuotationEditable)}
+                                <input type="number" step="0.01" value={logisticsForm.otherCharge !== undefined ? logisticsForm.otherCharge : ''} onChange={e => setLogisticsForm({...logisticsForm, otherCharge: e.target.value})} disabled={!isQuotationEditable} className="flex-1 p-2 border border-gray-300 rounded text-sm text-right text-purple-700 focus:ring-2 focus:ring-purple-500 outline-none disabled:bg-gray-100"/>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="border border-[#1e3a8a] rounded-xl overflow-hidden shadow-md mb-6">
+                      <div className="bg-[#1e3a8a] px-5 py-4 font-bold text-white flex items-center justify-between">
+                        <div><Calculator size={18} className="inline mr-2"/> ตารางข้อมูลอะไหล่ ต้นทุน และศุลกากร</div>
+                        {isDirectDocument && isQuotationEditable && <button type="button" onClick={addDirectPart} className="bg-white text-blue-800 px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-blue-50 flex items-center gap-2"><Plus size={12}/> เพิ่มรายการ</button>}
+                      </div>
+                      <div className="overflow-x-auto bg-white pb-2">
+                        <table className="w-full text-sm text-left whitespace-nowrap">
+                          <thead className="text-[11px] font-bold text-center border-b-2 border-[#1e3a8a]">
+                            <tr className="bg-blue-50 text-blue-900">
+                              <th colSpan="7" className="px-2 py-2 border-r border-blue-200 sticky left-0 z-20 bg-blue-50">ข้อมูลสินค้า (Product)</th>
+                              <th colSpan="13" className="px-2 py-2 border-r border-indigo-200 bg-indigo-100 text-indigo-900">ต้นทุนสินค้า (Cost)</th>
+                              <th colSpan="6" className="px-2 py-2 bg-orange-100 text-orange-900">ศุลกากรและภาษี (Customs)</th>
+                              <th colSpan="2" className="px-2 py-2 bg-teal-100 text-teal-900">พลังงานและระบบน้ำ (Utilities)</th>
+                            </tr>
+                            <tr className="bg-white text-gray-700 border-b border-gray-200">
+                              <th className="px-3 py-3 border-r border-gray-200 sticky left-0 z-20 bg-white min-w-[120px]">โรงงาน (Factory)</th>
+                              <th className="px-3 py-3 border-r border-gray-200 sticky left-[120px] z-20 bg-white min-w-[100px]">ยี่ห้อ (Brand)</th>
+                              <th className="px-3 py-3 border-r border-gray-200 sticky left-[220px] z-20 bg-white min-w-[100px]">Ref. Code</th>
+                              <th className="px-3 py-3 border-r border-gray-200 sticky left-[320px] z-20 bg-white min-w-[120px]">Part No.</th>
+                              <th className="px-3 py-3 border-r border-gray-200 min-w-[150px]">ชื่อสินค้า</th>
+                              <th className="px-2 py-3 border-r border-gray-200 w-10">QTY</th>
+                              <th className="px-2 py-3 border-r border-gray-200 text-green-700 bg-green-50/50">หน่วยนับ<br/>(UOM)</th>
+                              
+                              <th className="px-2 py-3 border-r border-indigo-100 bg-indigo-50/30 text-indigo-700 min-w-[80px]">Price Year</th>
+                              <th className="px-2 py-3 border-r border-indigo-100 bg-indigo-50/30 text-indigo-700 min-w-[120px]">Price Type</th>
+                              <th className="px-1 py-3 border-r border-indigo-100 bg-indigo-50/30 text-indigo-700">CUR</th>
+                              <th className="px-1 py-3 border-r border-indigo-100 bg-indigo-50/30">PriceList</th>
+                              <th className="px-1 py-3 border-r border-indigo-100 bg-indigo-50/30 text-center text-red-600 w-10">D.1%</th>
+                              <th className="px-1 py-3 border-r border-indigo-100 bg-indigo-50/30 text-center text-red-600 w-10">D.2%</th>
+                              <th className="px-1 py-3 border-r border-indigo-100 bg-indigo-50/30 text-center text-red-600 w-10">D.3%</th>
+                              <th className="px-1 py-3 border-r border-indigo-100 bg-indigo-50/30 text-center text-red-600 w-10">D.4%</th>
+                              <th className="px-1 py-3 border-r border-indigo-100 bg-indigo-50/30 text-center text-red-600 w-10">D.5%</th>
+                              <th className="px-2 py-3 border-r border-indigo-100 bg-indigo-100/40 font-extrabold text-indigo-800">NET FC</th>
+                              <th className="px-1 py-3 border-r border-indigo-100 bg-indigo-50/30 text-purple-700">Other</th>
+                              <th className="px-1 py-3 border-r border-indigo-100 bg-indigo-50/30 text-purple-700">CUR</th>
+                              <th className="px-2 py-3 border-r border-indigo-200 bg-indigo-100/50 font-black text-blue-900">TOTAL</th>
+
+                              <th className="px-1 py-3 border-r border-orange-100 bg-orange-50/30 w-10">ดึง</th>
+                              <th className="px-2 py-3 border-r border-orange-100 bg-orange-50/30 min-w-[120px]">คำแปล</th>
+                              <th className="px-2 py-3 border-r border-orange-100 bg-orange-50/30">HS Code</th>
+                              <th className="px-1 py-3 border-r border-orange-100 bg-orange-50/30 text-orange-600">Duty%</th>
+                              <th className="px-1 py-3 border-r border-orange-100 bg-orange-50/30 text-red-600">Form%</th>
+                              <th className="px-2 py-3 bg-yellow-50 text-orange-700">Sup.ยืนยัน<br/>ฟอร์ม</th>
+                              <th className="px-2 py-3 bg-teal-50 text-teal-800 min-w-[110px]">Gas / Electric<br/>/ No energy</th>
+                              <th className="px-2 py-3 bg-cyan-50 text-cyan-800 min-w-[145px]">การต่อน้ำ</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(activeRequest.parts || []).map((part) => {
+                              const current = costDetails[part.id] || {};
+                              const netFC = calculateNetFC(current.priceList||0, current.discount1||0, current.discount2||0, current.discount3||0, current.discount4||0, current.discount5||0);
+                              const otherCharge = parseFloat(current.otherCharge) || 0;
+                              const otherChargeCur = current.otherChargeCur || current.currency || 'USD';
+                              let totalPrice = netFC;
+                              if (otherCharge > 0 && otherChargeCur === current.currency) { totalPrice += otherCharge; }
+
+                              return (
+                                <tr key={part.id} className="border-b border-gray-100 hover:bg-slate-50">
+                                  <td className="px-3 py-2 border-r border-gray-100 sticky left-0 z-10 bg-white shadow-[2px_0_5px_-2px_rgba(0,0,0,0.05)]">
+                                    {isQuotationEditable ? (
+                                      <input type="text" className="w-full min-w-[100px] p-1 border border-blue-300 rounded text-[11px] font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500 bg-white shadow-sm" 
+                                        value={current.factory !== undefined ? current.factory : (part.factory || '')} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, factory: e.target.value}})} placeholder="ชื่อโรงงาน..." />
+                                    ) : <p className="font-bold text-slate-800 text-[11px]">{current.factory || part.factory || '-'}</p>}
+                                  </td>
+                                  <td className="px-3 py-2 border-r border-gray-100 sticky left-[120px] z-10 bg-white shadow-[2px_0_5px_-2px_rgba(0,0,0,0.05)]">
+                                    {isQuotationEditable ? (
+                                      <input type="text" className="w-full min-w-[80px] p-1 border border-blue-300 rounded text-[11px] font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500 bg-white shadow-sm" 
+                                        value={current.brand !== undefined ? current.brand : (part.brand || '')} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, brand: e.target.value}})} placeholder="ยี่ห้อ..." />
+                                    ) : <p className="font-bold text-slate-800 text-[11px]">{current.brand || part.brand || '-'}</p>}
+                                  </td>
+                                  <td className="px-3 py-2 border-r border-gray-100 sticky left-[220px] z-10 bg-white shadow-[2px_0_5px_-2px_rgba(0,0,0,0.05)]">
+                                    {isQuotationEditable ? (
+                                      <input type="text" className="w-full min-w-[80px] p-1 border border-blue-300 rounded text-[11px] font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500 bg-white shadow-sm" 
+                                        value={current.refCode !== undefined ? current.refCode : (part.refCode || '')} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, refCode: e.target.value}})} placeholder="Ref. Code" />
+                                    ) : <p className="font-bold text-slate-800 text-[11px]">{current.refCode || part.refCode || '-'}</p>}
+                                  </td>
+                                  <td className="px-3 py-2 border-r border-gray-100 sticky left-[320px] z-10 bg-white shadow-[2px_0_5px_-2px_rgba(0,0,0,0.05)]">
+                                    {isQuotationEditable ? (
+                                      <input type="text" className="w-full min-w-[100px] p-1 border border-blue-300 rounded text-[11px] font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500 bg-white shadow-sm" 
+                                        value={current.partNo !== undefined ? current.partNo : part.partNo} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, partNo: e.target.value}})} placeholder="ระบุ Part No." />
+                                    ) : <p className="font-bold text-slate-800 text-[11px]">{current.partNo || part.partNo}</p>}
+                                  </td>
+                                  <td className="px-3 py-2 border-r border-gray-100 text-[11px] text-slate-700 max-w-[150px]">
+                                    {isQuotationEditable ? (
+                                        <input type="text" className="w-full p-1 border border-blue-300 rounded text-[11px] text-slate-800 outline-none focus:ring-2 focus:ring-blue-500 bg-white" 
+                                          value={current.description !== undefined ? current.description : part.description} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, description: e.target.value}})} placeholder="ชื่อสินค้า" />
+                                      ) : <span className="truncate block" title={current.description || part.description}>{current.description || part.description}</span>}
+                                  </td>
+                                  <td className="px-2 py-2 border-r border-gray-100 text-center font-bold text-slate-700">
+                                    {isQuotationEditable
+                                      ? <div className="flex items-center gap-1"><input type="number" min="1" value={part.qty ?? ''} onChange={e=>updateDirectPart(part.id,{qty:e.target.value})} className="w-14 p-1 border border-blue-300 rounded text-center"/><button type="button" onClick={()=>removeDirectPart(part.id)} className="text-red-500 hover:text-red-700 p-1" title="ลบออกจากรอบทำราคานี้"><Trash size={11}/></button></div>
+                                      : part.qty}
+                                  </td>
+                                  <td className="px-1 py-2 border-r border-gray-100 bg-green-50/30 text-center">
+                                    <input type="text" className="w-14 p-1 border border-gray-200 rounded text-[11px] text-center font-bold outline-none focus:ring-1 focus:ring-green-400" value={current.uom || 'PCS'} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, uom: e.target.value}})} disabled={!isQuotationEditable}/>
+                                  </td>
+                                  
+                                  {isQuotationEditable ? (
+                                    <>
+                                      <td className="px-1 border-r border-indigo-50 bg-indigo-50/20"><input type="text" className="w-full p-1 border border-gray-200 rounded text-[11px] text-center outline-none" placeholder="Year" value={current.priceYear||''} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, priceYear: e.target.value}})}/></td>
+                                      <td className="px-1 border-r border-indigo-50 bg-indigo-50/20">
+                                        <select value={current.priceType||''} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, priceType: e.target.value}})} className="w-full p-1 text-[10px] border border-gray-200 rounded outline-none">
+                                          <option value="">เลือก...</option><option value="Equipment">Equipment</option><option value="Spare part">Spare part</option><option value="Accessories">Accessories</option>
+                                        </select>
+                                      </td>
+                                      <td className="px-1 border-r border-indigo-50 bg-indigo-50/20"><select value={current.currency||'USD'} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, currency: e.target.value}})} className="p-1 w-14 text-[10px] border border-gray-200 rounded outline-none">{currencyOptions.map(cur => <option key={cur} value={cur}>{cur}</option>)}</select></td>
+                                      <td className="px-1 border-r border-indigo-50 bg-indigo-50/20"><input type="number" className="w-16 p-1 border border-gray-200 rounded text-[11px] text-right outline-none" placeholder="0.00" value={current.priceList||''} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, priceList: e.target.value}})}/></td>
+                                      <td className="px-1 border-r border-indigo-50 bg-indigo-50/20"><input type="number" className="w-8 p-1 border border-gray-200 rounded text-[10px] text-center text-red-600 outline-none" placeholder="%" value={current.discount1||''} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, discount1: e.target.value}})}/></td>
+                                      <td className="px-1 border-r border-indigo-50 bg-indigo-50/20"><input type="number" className="w-8 p-1 border border-gray-200 rounded text-[10px] text-center text-red-600 outline-none" placeholder="%" value={current.discount2||''} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, discount2: e.target.value}})}/></td>
+                                      <td className="px-1 border-r border-indigo-50 bg-indigo-50/20"><input type="number" className="w-8 p-1 border border-gray-200 rounded text-[10px] text-center text-red-600 outline-none" placeholder="%" value={current.discount3||''} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, discount3: e.target.value}})}/></td>
+                                      <td className="px-1 border-r border-indigo-50 bg-indigo-50/20"><input type="number" className="w-8 p-1 border border-gray-200 rounded text-[10px] text-center text-red-600 outline-none" placeholder="%" value={current.discount4||''} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, discount4: e.target.value}})}/></td>
+                                      <td className="px-1 border-r border-indigo-50 bg-indigo-50/20"><input type="number" className="w-8 p-1 border border-gray-200 rounded text-[10px] text-center text-red-600 outline-none" placeholder="%" value={current.discount5||''} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, discount5: e.target.value}})}/></td>
+                                      <td className="px-2 border-r border-indigo-100 text-right font-bold text-indigo-800 text-[12px] bg-indigo-50/50">{netFC.toFixed(2)}</td>
+                                      <td className="px-1 border-r border-indigo-50 bg-indigo-50/20"><input type="number" className="w-12 p-1 border border-gray-200 rounded text-[11px] text-right outline-none text-purple-700" placeholder="0.00" value={current.otherCharge||''} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, otherCharge: e.target.value}})}/></td>
+                                      <td className="px-1 border-r border-indigo-50 bg-indigo-50/20"><select value={current.otherChargeCur||'USD'} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, otherChargeCur: e.target.value}})} className="p-1 w-14 text-[10px] border border-gray-200 rounded outline-none">{currencyOptions.map(cur => <option key={cur} value={cur}>{cur}</option>)}</select></td>
+                                      <td className="px-2 border-r border-indigo-200 text-right font-black text-blue-900 text-[12px] bg-indigo-100/50">
+                                        {otherCharge > 0 && otherChargeCur !== current.currency ? <span className="text-[10px] font-normal">{netFC.toFixed(2)} {current.currency} + <br/> {otherCharge.toFixed(2)} {otherChargeCur}</span> : totalPrice.toLocaleString('en-US', {minimumFractionDigits: 2})}
+                                      </td>
+                                      <td className="px-1 border-r border-orange-50 bg-orange-50/20 text-center"><button onClick={()=>fetchCustomsData(part.id, part.description)} className="p-1.5 text-orange-500 bg-white border border-orange-200 rounded hover:bg-orange-500 hover:text-white transition-colors"><Search size={10}/></button></td>
+                                      <td className="px-1 border-r border-orange-50 bg-orange-50/20"><input type="text" className="w-full min-w-[120px] p-1 border border-gray-200 rounded text-[11px] outline-none" placeholder="คำแปลไทย..." value={current.translation||''} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, translation: e.target.value}})}/></td>
+                                      <td className="px-1 border-r border-orange-50 bg-orange-50/20"><input type="text" className="w-16 p-1 border border-gray-200 rounded text-[11px] outline-none" placeholder="HS Code" value={current.hsCode||''} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, hsCode: e.target.value}})}/></td>
+                                      <td className="px-1 border-r border-orange-50 bg-orange-50/20"><input type="number" className="w-12 p-1 border border-gray-200 rounded text-[11px] text-right text-orange-600 font-bold outline-none" placeholder="%" value={current.dutyPercent||''} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, dutyPercent: e.target.value}})}/></td>
+                                      <td className="px-1 border-r border-orange-50 bg-orange-50/20"><input type="number" className="w-12 p-1 border border-gray-200 rounded text-[11px] text-right text-red-600 font-bold outline-none" placeholder="%" value={current.formTax||''} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, formTax: e.target.value}})}/></td>
+                                      <td className="px-1 bg-yellow-50/50"><select value={current.confirmForm||'รอยืนยัน'} onChange={e=>setCostDetails({...costDetails, [part.id]:{...current, confirmForm: e.target.value}})} className="w-full p-1 border border-orange-300 rounded text-[10px] font-bold text-orange-700 bg-white outline-none"><option value="รอยืนยัน">รอยืนยัน</option><option value="ขอได้">ขอได้</option><option value="ขอไม่ได้">ขอไม่ได้</option></select></td>
+                                      <td className="px-1 bg-teal-50/40"><select value={current.energyType||''} onChange={e=>setCostDetails({...costDetails,[part.id]:{...current,energyType:e.target.value}})} className="w-full p-1 border border-teal-300 rounded text-[10px] bg-white"><option value="">เลือก...</option><option value="Gas">Gas</option><option value="Electric">Electric</option><option value="No energy">No energy</option></select></td>
+                                      <td className="px-1 bg-cyan-50/40"><select value={current.waterConnection||''} onChange={e=>setCostDetails({...costDetails,[part.id]:{...current,waterConnection:e.target.value}})} className="w-full p-1 border border-cyan-300 rounded text-[10px] bg-white"><option value="">เลือก...</option><option value="Water inlet / drain">ต่อน้ำดี / น้ำเสีย</option><option value="No water connection">ไม่ต้องต่อ</option></select></td>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <td className="px-2 py-3 border-r border-gray-100 text-[11px] text-center font-bold text-indigo-700">{current.priceYear || part.priceYear || '-'}</td>
+                                      <td className="px-2 py-3 border-r border-gray-100 text-[11px] text-center text-indigo-700">{current.priceType || part.priceType || '-'}</td>
+                                      <td className="px-2 py-3 border-r border-gray-100 text-[11px] text-center font-bold text-indigo-700">{current.currency || part.currency || '-'}</td>
+                                      <td className="px-2 py-3 border-r border-gray-100 text-[11px] text-right font-medium">{current.priceList || part.priceList || '-'}</td>
+                                      {[current.discount1, current.discount2, current.discount3, current.discount4, current.discount5].map((d, i) => (<td key={i} className="px-1 py-3 border-r border-gray-100 text-center text-[10px] text-red-600">{(d||0)>0 ? d+'%' : '-'}</td>))}
+                                      <td className="px-2 py-3 border-r border-indigo-100 text-right font-extrabold text-[12px] text-indigo-800 bg-indigo-50/30">{netFC > 0 ? netFC.toLocaleString('en-US', {minimumFractionDigits: 2}) : (part.netFC || '-')}</td>
+                                      <td className="px-2 py-3 border-r border-gray-100 text-right text-[11px] text-purple-700">{otherCharge > 0 ? otherCharge.toFixed(2) : '-'}</td>
+                                      <td className="px-2 py-3 border-r border-gray-100 text-center text-[11px] text-purple-700 font-bold">{otherCharge > 0 ? (current.otherChargeCur || current.currency || 'USD') : '-'}</td>
+                                      <td className="px-2 py-3 border-r border-indigo-200 text-right font-black text-blue-900 text-[12px] bg-indigo-100/50">{otherCharge > 0 && otherChargeCur !== current.currency ? <span className="text-[10px]">{netFC.toFixed(2)} {current.currency} + <br/> {otherCharge.toFixed(2)} {otherChargeCur}</span> : totalPrice.toLocaleString('en-US', {minimumFractionDigits: 2})}</td>
+                                      
+                                      <td className="text-center text-slate-300 border-r border-gray-100">-</td>
+                                      <td className="px-3 py-3 border-r border-gray-100 text-[11px] text-slate-700 bg-orange-50/10">{current.translation || part.translation || '-'}</td>
+                                      <td className="px-2 py-3 border-r border-gray-100 text-[11px] text-slate-600 bg-orange-50/10">{current.hsCode || part.hsCode || '-'}</td>
+                                      <td className="px-2 py-3 border-r border-gray-100 text-right text-[11px] text-orange-600 font-bold bg-orange-50/10">{current.dutyPercent || part.dutyPercent || '0'}%</td>
+                                      <td className="px-2 py-3 border-r border-gray-100 text-right text-[11px] text-red-600 font-bold bg-orange-50/10">{current.formTax || part.formTax || '0'}%</td>
+                                      <td className="px-2 py-3 text-center text-[10px] text-orange-700 font-bold bg-yellow-50">{current.confirmForm || part.confirmForm || '-'}</td>
+                                      <td className="px-2 py-3 text-center text-[10px] text-teal-800 bg-teal-50">{current.energyType || part.energyType || '-'}</td>
+                                      <td className="px-2 py-3 text-center text-[10px] text-cyan-800 bg-cyan-50">{current.waterConnection || part.waterConnection || '-'}</td>
+                                    </>
+                                  )}
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                      
+                      {isQuotationEditable ? (
+                        <div className="p-5 bg-blue-50 border-t flex flex-col gap-4">
+                          <div className="flex flex-col gap-3">
+                            <div className="flex items-center gap-4">
+                              <label className="font-bold text-blue-900">Production Lead Time (Days)</label>
+                              <input type="number" min="0" value={productionLeadTime} onChange={e=>setProductionLeadTime(e.target.value)} className="w-24 p-2 border rounded font-bold text-center outline-none focus:ring-2 focus:ring-blue-500"/>
+                            </div>
+                            
+                            <div className="overflow-x-auto border border-blue-200 rounded-lg shadow-sm bg-white">
+                              <table className="w-full text-sm text-left">
+                                <thead className="bg-gray-100 text-gray-700">
+                                  <tr>
+                                    <th className="px-4 py-2 border-b border-r border-gray-200 w-12 text-center">เลือก</th>
+                                    <th className="px-4 py-2 border-b border-r border-gray-200 w-1/2">Delivery time (Shipping Route)</th>
+                                    <th className="px-4 py-2 border-b border-gray-200 bg-[#aed581] text-[#1b5e20] font-bold text-center w-1/2">Total Delivery time to customer</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {SHIPPING_ROUTES.map((route, idx) => {
+                                    const prodDays = parseInt(productionLeadTime) || 0;
+                                    const isChecked = selectedShippingRoutes.includes(route.label);
+                                    return (
+                                      <tr key={idx} className={`border-b border-gray-100 cursor-pointer ${isChecked ? 'bg-blue-50' : 'hover:bg-gray-50'}`} onClick={() => { setSelectedShippingRoutes(prev => prev.includes(route.label) ? prev.filter(r => r !== route.label) : [...prev, route.label]); }}>
+                                        <td className="px-4 py-2 border-r border-gray-200 text-center"><input type="checkbox" checked={isChecked} readOnly className="w-4 h-4 text-blue-600 cursor-pointer" /></td>
+                                        <td className="px-4 py-2 border-r border-gray-200">{route.label}</td>
+                                        <td className="px-4 py-2 text-center font-bold text-green-800 bg-[#f0fdf4]">{route.min + prodDays}-{route.max + prodDays} Days</td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-sm font-bold text-blue-900 mb-2"><MessageSquare size={16} className="inline mr-1"/> หมายเหตุเพิ่มเติมถึงแผนกต้นทุน</label>
+                            <textarea rows="2" className="w-full p-3 border border-blue-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 text-sm" placeholder="อธิบายรายละเอียดเพิ่มเติม..." value={interNote} onChange={e=>setInterNote(e.target.value)}></textarea>
+                          </div>
+
+                          <div className="flex flex-col sm:flex-row gap-3">
+                            <button onClick={(e) => handleInternationalSubmit(e, 'ต่างประเทศกำลังทำราคา')} className="flex-1 bg-slate-200 border border-slate-300 text-slate-700 py-3 rounded-lg font-bold hover:bg-slate-300 flex justify-center items-center gap-2 shadow-sm transition-colors">
+                              <Save size={16}/> บันทึกเป็นฉบับร่าง (Draft)
+                            </button>
+                            <button onClick={(e) => handleInternationalSubmit(e, 'รอหัวหน้าต่างประเทศอนุมัติ')} className="flex-1 bg-[#1e3a8a] text-white py-3 rounded-lg font-bold hover:bg-blue-900 flex justify-center items-center gap-2 shadow-md transition-colors">
+                              <Send size={16}/> {isUnlocked ? 'บันทึกแก้ไข และ ส่งขออนุมัติหัวหน้าใหม่อีกครั้ง' : 'บันทึก และ ส่งขออนุมัติหัวหน้า'}
+                            </button>
+                            <button onClick={(e) => { e.preventDefault(); setShowCancelModal(true); }} className="sm:w-auto w-full bg-white border-2 border-red-500 text-red-600 py-3 px-6 rounded-lg font-bold hover:bg-red-50 flex justify-center items-center gap-2 shadow-sm transition-colors">
+                              <XCircle size={18}/> ยกเลิกงาน
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="p-5 bg-gray-50 border-t flex flex-col gap-4">
+                          <div className="flex items-center gap-4"><p className="text-sm font-bold text-gray-500 uppercase">ระยะเวลาจัดส่งที่เลือก (Delivery Time):</p><p className="text-sm text-gray-800 font-bold bg-yellow-100 px-4 py-1.5 rounded shadow-inner">{activeRequest.productionLeadTime || '-'}</p></div>
+                          {(activeRequest.interNote || interNote) && <div className="mt-2 border-t border-gray-200 pt-3"><p className="text-xs font-bold text-gray-500 uppercase mb-1"><MessageSquare size={14} className="inline mr-1"/> หมายเหตุถึงแผนกต้นทุน:</p><p className="text-sm text-gray-800 whitespace-pre-line bg-white p-3 rounded border border-gray-200">{activeRequest.interNote || interNote}</p></div>}
+                          {activeRequest.status === 'รอหัวหน้าต่างประเทศอนุมัติ' && (
+                            <div className="mt-4 pt-5 border-t border-gray-300">
+                              <div className="bg-blue-50 border border-blue-200 rounded-xl p-5 shadow-sm">
+                                <h4 className="font-bold text-blue-900 mb-3 flex items-center gap-2"><Lock size={16}/> ส่วนของหัวหน้าแผนก (การตรวจสอบและอนุมัติ)</h4>
+                                <p className="text-sm text-blue-800 mb-4">กรุณาตรวจสอบความถูกต้องของ ต้นทุนศุลกากร, ค่าระวาง (Freight) และระยะเวลาจัดส่งด้านบน ก่อนทำการอนุมัติส่งให้แผนกต้นทุน</p>
+                                <div className="flex flex-col sm:flex-row gap-3">
+                                  <button onClick={() => handleManagerAction(true)} className="flex-1 bg-green-600 text-white py-3 rounded-lg font-bold hover:bg-green-700 flex justify-center items-center gap-2 shadow-sm transition-colors"><CheckCircle size={18}/> อนุมัติส่งให้แผนกต้นทุน</button>
+                                  <button onClick={() => handleManagerAction(false)} className="flex-1 bg-white border-2 border-orange-500 text-orange-600 py-3 rounded-lg font-bold hover:bg-orange-50 flex justify-center items-center gap-2 shadow-sm transition-colors"><ArrowLeft size={18}/> ไม่อนุมัติ (ตีกลับ)</button>
+                                  <button onClick={() => setShowCancelModal(true)} className="flex-1 bg-white border-2 border-red-500 text-red-600 py-3 rounded-lg font-bold hover:bg-red-50 flex justify-center items-center gap-2 shadow-sm transition-colors"><XCircle size={18}/> ยกเลิกงาน</button>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {activeRequest.type !== 'quotation' && (
+                  <div className="space-y-6">
+                    <div className="border border-gray-200 rounded-xl p-6 bg-white shadow-sm">
+                      <h3 className="font-bold text-lg text-gray-800 mb-4 flex items-center gap-2 border-b border-gray-100 pb-3">รายละเอียดการแจ้งเรื่อง</h3>
+                      {activeRequest.refNo && <p className="mb-3"><span className="font-bold text-gray-500 text-sm">Ref No:</span> <span className="bg-gray-100 px-2 py-1 border rounded text-sm font-medium text-gray-700">{activeRequest.refNo}</span></p>}
+                      <p className="text-gray-700 whitespace-pre-line leading-relaxed">{activeRequest.description}</p>
+                    </div>
+
+                    {isRepairEditable ? (
+                      <form onSubmit={handleGeneralReply} className="border border-blue-200 rounded-xl p-6 bg-blue-50 shadow-sm">
+                        <label className="block text-base font-bold text-blue-900 mb-3 flex items-center gap-2"><MessageSquare size={18}/> ตอบกลับข้อมูล / แจ้งผลการประสานงานกับโรงงาน</label>
+                        <textarea required rows="5" className="w-full p-4 border border-blue-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 text-sm bg-white" placeholder="พิมพ์ข้อความตอบกลับ..." value={generalReply} onChange={e => setGeneralReply(e.target.value)}></textarea>
+                        <div className="mt-4 flex justify-end">
+                          <button type="submit" className="bg-blue-600 text-white px-8 py-3 rounded-lg font-bold hover:bg-blue-700 transition-colors shadow-md flex items-center gap-2"><Send size={18}/> {isUnlocked ? 'บันทึกการแก้ไข (Override)' : 'ยืนยันส่งการตอบกลับ'}</button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="border border-green-200 rounded-xl p-6 bg-green-50 shadow-sm">
+                        <h4 className="text-base font-bold text-green-800 mb-3 flex items-center gap-2"><CheckCircle size={18}/> การตอบกลับที่ส่งไปแล้ว:</h4>
+                        <p className="text-green-900 whitespace-pre-line leading-relaxed bg-white p-4 rounded-lg border border-green-100">{activeRequest.replyMessage || '-'}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </main>
+
+          {showCancelModal && (
+            <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200">
+              <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200">
+                <div className="bg-red-600 px-5 py-4 text-white flex justify-between items-center"><h3 className="font-bold flex items-center gap-2"><XCircle size={16}/> ยืนยันการยกเลิกงาน</h3><button onClick={() => setShowCancelModal(false)} className="text-red-200 hover:text-white transition-colors"><XCircle size={20}/></button></div>
+                <div className="p-6">
+                  <p className="text-sm text-gray-600 mb-6 leading-relaxed">คุณแน่ใจหรือไม่ว่าต้องการ <span className="font-bold text-red-600">ยกเลิก</span> การขอราคาสำหรับใบงานนี้? <br/><br/>ระบบจะเปลี่ยนสถานะเป็น "ยกเลิก" และปิดจบงานโดยไม่ส่งต่อให้แผนกต้นทุน</p>
+                  <div className="flex gap-3">
+                    <button onClick={() => setShowCancelModal(false)} className="flex-1 bg-gray-100 text-gray-700 font-bold py-2.5 rounded-lg hover:bg-gray-200 transition-colors">ย้อนกลับ</button>
+                    <button onClick={() => { const updatedRequests = requests.map(r => r.id === selectedReqId ? { ...r, status: 'ยกเลิก' } : r); setRequests(updatedRequests); runGoogleScript('processPostRequest', { action: 'updateStatus', id: selectedReqId, status: 'ยกเลิก', replyMessage: 'ยกเลิกการขอราคา' }); setShowCancelModal(false); setView('list'); }} className="flex-1 bg-red-600 text-white font-bold py-2.5 rounded-lg hover:bg-red-700 transition-colors flex justify-center items-center gap-2"><XCircle size={16}/> ยืนยันยกเลิก</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {showUnlockModal && (
+            <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200">
+              <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200">
+                <div className="bg-slate-800 px-5 py-4 text-white flex justify-between items-center"><h3 className="font-bold flex items-center gap-2"><Lock size={16}/> หัวหน้าแผนกยืนยันการปลดล็อก</h3><button onClick={() => setShowUnlockModal(false)} className="text-slate-400 hover:text-white transition-colors"><XCircle size={20}/></button></div>
+                <div className="p-6">
+                  <p className="text-sm text-gray-600 mb-4 leading-relaxed">รบกวนให้ <span className="font-bold text-blue-700">หัวหน้าแผนก</span> กรอกรหัสผ่านเพื่อปลดล็อกสิทธิ์ให้เจ้าหน้าที่แก้ไขข้อมูลสำหรับใบงานนี้</p>
+                  <input type="password" value={unlockPassword} onChange={e => { setUnlockPassword(e.target.value); }} placeholder="รหัสผ่านหัวหน้าแผนก..." onKeyDown={e => { if(e.key === 'Enter') { if (unlockPassword === '1234') { const unlockStatus = activeRequest.type === 'quotation' ? 'ต่างประเทศกำลังทำราคา' : 'รอต่างประเทศ'; const updatedRequests = requests.map(r => r.id === selectedReqId ? { ...r, status: unlockStatus } : r); setRequests(updatedRequests); runGoogleScript('processPostRequest', { action: 'updateStatus', id: selectedReqId, status: unlockStatus, replyMessage: 'หัวหน้าแผนกยืนยันการปลดล็อกสิทธิ์เพื่อแก้ไขข้อมูล' }); setIsUnlocked(true); setShowUnlockModal(false); setUnlockPassword(''); } else { alert('รหัสผ่านไม่ถูกต้อง'); } } }} className="w-full p-3 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 mb-2 font-mono tracking-widest text-center" />
+                  <div className="mt-6 flex gap-3">
+                    <button onClick={() => setShowUnlockModal(false)} className="flex-1 bg-gray-100 text-gray-700 font-bold py-2.5 rounded-lg hover:bg-gray-200 transition-colors">ยกเลิก</button>
+                    <button onClick={() => { if (unlockPassword === '1234') { const unlockStatus = activeRequest.type === 'quotation' ? 'ต่างประเทศกำลังทำราคา' : 'รอต่างประเทศ'; const updatedRequests = requests.map(r => r.id === selectedReqId ? { ...r, status: unlockStatus } : r); setRequests(updatedRequests); runGoogleScript('processPostRequest', { action: 'updateStatus', id: selectedReqId, status: unlockStatus, replyMessage: 'หัวหน้าแผนกยืนยันการปลดล็อกสิทธิ์เพื่อแก้ไขข้อมูล' }); setIsUnlocked(true); setShowUnlockModal(false); setUnlockPassword(''); } else { alert('รหัสผ่านไม่ถูกต้อง'); } }} className="flex-1 bg-blue-600 text-white font-bold py-2.5 rounded-lg hover:bg-blue-700 transition-colors flex justify-center items-center gap-2"><Unlock size={16}/> ปลดล็อกให้เจ้าหน้าที่</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+    const root = ReactDOM.createRoot(document.getElementById('root')); root.render(<App />);
+  </script>
+</body>
+</html>

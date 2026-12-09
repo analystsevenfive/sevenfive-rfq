@@ -1,0 +1,1496 @@
+<!DOCTYPE html>
+<!-- Dashboard แผนกขาย -->
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ระบบขอราคา (แผนกขาย)</title>
+
+  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/@phosphor-icons/web"></script>
+
+  <!-- v2: เชื่อม Supabase แทน google.script.run (ต้องโหลดก่อนสคริปต์ของหน้า) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="../config.js"></script>
+  <script src="sales-api.js"></script>
+
+  <style>
+    :root {
+      --primary: #7A6A5A;
+      --primary-hover: #635548;
+      --bg-main: #F4F6F8;
+      --bg-sidebar: #EFEAE4;
+      --text-main: #3F3A36;
+      --text-light: #736C65;
+      --border: #DDD6CE;
+      --qt-color: #A67C52;
+      --sv-color: #E26D29;
+    }
+
+    body {
+      margin: 0;
+      font-family: 'Sarabun', sans-serif;
+      background: var(--bg-main);
+      color: var(--text-main);
+      overflow-x: hidden;
+    }
+
+    /* ===== TOP NAVBAR ===== */
+    .topbar {
+      background: #3C3733; color: white; padding: 12px 24px; display: flex;
+      justify-content: space-between; align-items: center; box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+      position: sticky; top: 0; z-index: 100;
+    }
+    .topbar-brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; }
+    .topbar-brand i { font-size: 24px; color: #E2D9C8; }
+    .topbar-user {
+      background: #2A2623; padding: 8px 16px; border-radius: 6px; font-size: 14px;
+      display: flex; align-items: center; gap: 8px; cursor: pointer;
+    }
+
+    /* ===== LAYOUT ===== */
+    .layout { display: flex; min-height: calc(100vh - 60px); }
+    .sidebar {
+      width: 220px; background: var(--bg-sidebar); padding: 20px 16px;
+      box-sizing: border-box; flex-shrink: 0; border-right: 1px solid #E6E0D8;
+    }
+    .menu-btn {
+      width: 100%; padding: 12px 16px; margin-bottom: 10px; border: none; border-radius: 8px;
+      background: transparent; color: var(--text-main); cursor: pointer; text-align: left;
+      font-size: 15px; font-family: inherit; display: flex; align-items: center; gap: 10px;
+      transition: all 0.2s;
+    }
+    .menu-btn i { font-size: 20px; }
+    .menu-btn:hover { background: #E6DFD6; }
+    .menu-btn.active { background: var(--primary); color: #fff; font-weight: 600; box-shadow: 0 4px 12px rgba(122, 106, 90, 0.2); }
+    
+    .content { flex: 1; padding: 30px; box-sizing: border-box; max-width: 100%; }
+    .container {
+      background: #fff; border-radius: 12px; padding: 28px 32px;
+      max-width: 1200px; margin: auto; box-shadow: 0 4px 20px rgba(0,0,0,0.04);
+    }
+
+    /* ===== DASHBOARD ===== */
+    .dashboard-header {
+      background: #fff; border-radius: 12px; padding: 24px; display: flex;
+      justify-content: space-between; align-items: center; margin-bottom: 24px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.02);
+    }
+    .dashboard-title h2 { margin: 0 0 4px 0; color: #2D3748; font-size: 22px; }
+    .dashboard-title p { margin: 0; color: #718096; font-size: 14px; }
+    .btn-create {
+      background: #8B7355; color: white; border: none; padding: 12px 24px;
+      border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer;
+      display: flex; align-items: center; gap: 8px; transition: background 0.2s;
+    }
+    .btn-create:hover { background: #735F45; }
+
+    .dashboard-toolbar {
+      display: grid; grid-template-columns: minmax(260px, 1fr) 220px 180px auto;
+      gap: 12px; align-items: end; background: #fff; padding: 18px 20px;
+      border: 1px solid #E2E8F0; border-radius: 10px 10px 0 0;
+    }
+    .dashboard-filter { display: flex; flex-direction: column; gap: 6px; }
+    .dashboard-filter label { color: #4A5568; }
+    .search-wrap { position: relative; }
+    .search-wrap i { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: #A0AEC0; }
+    .search-wrap input { padding-left: 38px; background: #fff; }
+    .filter-reset {
+      height: 38px; padding: 0 14px; border: 1px solid #CBD5E0; border-radius: 6px;
+      background: #fff; color: #4A5568; cursor: pointer; font-family: inherit; font-weight: 600;
+    }
+    .filter-reset:hover { background: #F7FAFC; }
+    .dashboard-result {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 10px 16px; background: #F8FAFC; border-left: 1px solid #E2E8F0;
+      border-right: 1px solid #E2E8F0; color: #64748B; font-size: 13px;
+    }
+    .dashboard-table-wrap {
+      background: #fff; border: 1px solid #E2E8F0; border-radius: 0 0 10px 10px;
+      overflow-x: auto; box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+    }
+    .dashboard-table { min-width: 980px; margin: 0; }
+    .dashboard-table th {
+      position: sticky; top: 0; z-index: 1; background: #F1F5F9; color: #475569;
+      border-color: #E2E8F0; padding: 12px 14px; text-align: left; white-space: nowrap;
+    }
+    .dashboard-table td { border-color: #E2E8F0; padding: 12px 14px; text-align: left; }
+    .dashboard-table tbody tr { cursor: pointer; transition: background 0.15s; }
+    .dashboard-table tbody tr:hover { background: #FFFBF5; }
+    .dashboard-table tbody tr.status-cancel { background: #FFF7F7; color: #718096; }
+    .dashboard-table .job-no { font-weight: 700; color: #475569; white-space: nowrap; }
+    .dashboard-table .job-title { font-weight: 600; color: #1E293B; max-width: 320px; }
+    .dashboard-table .job-subtitle { color: #64748B; font-size: 12px; margin-top: 3px; }
+    .dashboard-table .date-cell { white-space: nowrap; color: #64748B; }
+    .open-job-btn {
+      border: 1px solid #D6C7B8; background: #fff; color: var(--primary); border-radius: 6px;
+      padding: 6px 10px; cursor: pointer; font-family: inherit; font-weight: 600; white-space: nowrap;
+    }
+    .open-job-btn:hover { background: #F7F2ED; }
+    .status-badge {
+      background: #FEF9C3; color: #854D0E; padding: 4px 10px; border-radius: 20px;
+      font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+    }
+    .type-badge {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+      border-radius: 4px; font-size: 12px; font-weight: 600;
+    }
+    .type-badge.qt { color: var(--qt-color); background: #FDF8F3; border: 1px solid #F3E5D8; }
+    .type-badge.sv { color: var(--sv-color); background: #FFF6F0; border: 1px solid #FDE4D4; }
+
+    /* ===== FORMS & INPUTS ===== */
+    h2 { text-align: center; color: var(--primary); margin-top: 0;}
+    label { font-size: 13px; font-weight: 600; color: #555; }
+    input, select, textarea {
+      width: 100%; height: 38px; border-radius: 6px; border: 1px solid var(--border);
+      padding: 6px 12px; background: #FCFBF9; box-sizing: border-box; font-family: inherit; font-size: 14px;
+    }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: var(--primary); }
+    textarea { height: auto; resize: vertical; }
+
+    .doc-header {
+      display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px; padding: 20px;
+      background: #F9F9F9; border-radius: 8px; margin-bottom: 24px; border: 1px solid #EEE;
+    }
+    .field-wide { grid-column: span 2; }
+    .field-full { grid-column: span 6; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+
+    .section-card { border-radius: 8px; padding: 24px; margin-top: 24px; margin-bottom: 24px; }
+    .section-card-header {
+      font-weight: 600; font-size: 16px; display: flex; align-items: center; gap: 8px;
+      padding-bottom: 12px; margin-bottom: 16px; border-bottom: 1px solid;
+    }
+    .section-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+    .section-grid-1 { display: grid; grid-template-columns: 1fr; gap: 16px; }
+    .span-2 { grid-column: span 2; }
+    .span-3 { grid-column: span 3; }
+    .span-4 { grid-column: span 4; }
+
+    .theme-orange { border: 1px solid #E8D5C4; background: #FFFFFF; }
+    .theme-orange .section-card-header { color: #C47935; border-bottom-color: #F0E4D8; }
+    .theme-orange label { color: #C47935; }
+    
+    .theme-brown { border: 1px solid #E4DCD3; background: #FDFBF9; }
+    .theme-brown .section-card-header { color: #73614F; border-bottom-color: #EBE5E0; }
+    .theme-brown label { color: #73614F; }
+
+    .theme-red { border: 1px solid #F5C6C6; background: #FEF4F4; }
+    .theme-red .section-card-header { color: #D9534F; border-bottom-color: #F8D7D7; }
+    .theme-red label { color: #D9534F; }
+
+    .theme-grey { border: 1px solid #E5E7EB; background: #FFFFFF; }
+    .theme-grey .section-card-header { color: #374151; border-bottom-color: #E5E7EB; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 16px; }
+    th, td { border: 1px solid #E6E0D8; padding: 10px 8px; text-align: center; vertical-align: middle; }
+    th { background: var(--bg-sidebar); font-weight: 600; color: #444; }
+    td input { height: 32px; background: #fff; }
+    .col-qty, .col-price, .col-stock { width: 90px; }
+    .col-model { width: 180px; }
+    .col-product { width: 260px; }
+
+    .submit-btn {
+      background: var(--primary); color: #fff; border: none; border-radius: 8px;
+      padding: 12px 32px; font-size: 15px; font-weight: 600; cursor: pointer;
+      font-family: inherit; display: inline-flex; align-items: center; gap: 8px;
+    }
+    .submit-btn:hover { background: var(--primary-hover); }
+    .outline-btn {
+      background: #fff; color: var(--primary); border: 1px solid var(--primary);
+      border-radius: 8px; padding: 8px 16px; cursor: pointer; font-family: inherit;
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .danger-btn { background: #FC8181; color: #fff; border: none; border-radius: 6px; padding: 6px 12px; cursor: pointer; font-family: inherit; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; }
+    .danger-btn:hover { background: #E53E3E; }
+    .save-wrapper { text-align: center; margin-top: 32px; padding-top: 20px; border-top: 1px dashed #DDD; }
+    .hidden { display: none !important; }
+
+    /* ===== CREATE SELECTION UI ===== */
+    .create-header {
+      display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 600;
+      color: #3F3A36; padding: 20px 32px; border-bottom: 1px solid #E6E0D8;
+      background: #FAFAFA; border-radius: 12px 12px 0 0; cursor: pointer;
+    }
+    .create-header:hover { background: #F0F0F0; }
+    .type-select-container {
+      background: #F9F9F9; padding: 24px 32px; border-bottom: 1px solid #E6E0D8;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .type-buttons { display: flex; gap: 16px; }
+    .type-btn {
+      background: #fff; border: 1px solid #DDD; border-radius: 8px; padding: 12px 24px;
+      font-size: 15px; font-weight: 600; color: #555; cursor: pointer; display: flex; align-items: center; gap: 8px;
+    }
+    .type-btn.active { background: #FDF8F3; border: 2px solid var(--qt-color); color: var(--qt-color); }
+    .type-btn.active-sv { background: #FFF6F0; border: 2px solid var(--sv-color); color: var(--sv-color); }
+
+    /* ===== DETAIL VIEW UI ===== */
+    .detail-container {
+      background: #fff; border-radius: 12px; padding: 0; max-width: 1200px; margin: auto; 
+      box-shadow: 0 4px 20px rgba(0,0,0,0.04); border: 1px solid #E2E8F0; overflow: hidden;
+    }
+    .detail-top { padding: 24px 32px; border-bottom: 1px solid #E2E8F0; background: #FAFAFA; }
+    .detail-tags { display: flex; gap: 12px; margin-bottom: 12px; }
+    .detail-title { font-size: 20px; font-weight: 700; color: #2D3748; margin: 0 0 8px 0; }
+    .detail-meta { font-size: 13px; color: #718096; display: flex; gap: 16px; }
+    .detail-grid { display: grid; grid-template-columns: 1fr 2fr; gap: 24px; padding: 24px 32px; }
+    .info-card { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 20px; }
+    .info-card-title {
+      font-size: 15px; font-weight: 700; color: #4A5568; display: flex; align-items: center; gap: 8px;
+      margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #E2E8F0;
+    }
+    .info-row { display: flex; justify-content: space-between; margin-bottom: 10px; font-size: 13px; }
+    .info-label { color: #718096; }
+    .info-value { font-weight: 600; color: #2D3748; text-align: right; max-width: 60%; }
+    .tech-card { background: #FDFBF9; border: 1px solid #E4DCD3; border-radius: 8px; padding: 20px; }
+    .tech-card-title {
+      font-size: 15px; font-weight: 700; color: #8B7355; display: flex; align-items: center; gap: 8px;
+      margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #E4DCD3;
+    }
+    .issue-card { background: #FEF4F4; border: 1px solid #F5C6C6; border-radius: 8px; padding: 20px; }
+    .issue-card-title {
+      font-size: 15px; font-weight: 700; color: #D9534F; display: flex; align-items: center; gap: 8px;
+      margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #F5C6C6;
+    }
+    .error-tag { display: inline-block; background: #fff; border: 1px solid #F5C6C6; color: #D9534F; padding: 4px 12px; border-radius: 4px; font-size: 13px; font-weight: 600; margin-bottom: 16px; }
+    .issue-block { margin-bottom: 16px; }
+    .issue-label { font-size: 13px; font-weight: 700; color: #D9534F; margin-bottom: 4px; }
+    .issue-text { font-size: 14px; color: #4A5568; line-height: 1.5; }
+    .factory-question { background: #fff; border: 1px solid #F5C6C6; padding: 12px 16px; border-radius: 6px; margin-top: 16px; }
+    .detail-section { padding: 0 32px 32px 32px; }
+    .file-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
+    .file-card { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid #E2E8F0; border-radius: 8px; background: #fff; }
+    .file-icon { width: 40px; height: 40px; border-radius: 6px; background: #FEE2E2; color: #EF4444; display: flex; align-items: center; justify-content: center; font-size: 20px; }
+    .file-icon.img { background: #E0F2FE; color: #0EA5E9; }
+    .file-info { flex: 1; overflow: hidden; }
+    .file-name { font-size: 13px; font-weight: 600; color: #2D3748; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .file-type-size { font-size: 11px; color: #A0AEC0; }
+    .file-actions { display: flex; gap: 8px; color: #4299E1; }
+    .factory-feedback { background: #1E3A8A; color: white; padding: 16px 24px; text-align: center; font-size: 14px; font-style: italic; border-radius: 0 0 12px 12px; }
+
+    /* ===== POPUP ===== */
+    #detailPopup {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: none;
+      align-items: center; justify-content: center; z-index: 999; backdrop-filter: blur(2px);
+    }
+    #detailPopup .box { background: #fff; width: 500px; border-radius: 12px; padding: 24px; box-shadow: 0 10px 25px rgba(0,0,0,0.2); }
+
+    /* ===== CANCEL MODAL ===== */
+    #salesCancelModal {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: none;
+      align-items: center; justify-content: center; z-index: 1000; backdrop-filter: blur(2px);
+    }
+    #salesCancelModal .box { background: #fff; width: 400px; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.2); }
+    #salesCancelModal .header { background: #DC2626; color: white; padding: 16px 20px; font-weight: bold; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+
+    /* ===== TOAST NOTIFICATION ===== */
+    #toast-container { position: fixed; bottom: 24px; right: 24px; z-index: 1000; display: flex; flex-direction: column; gap: 10px; }
+    .toast {
+      background: #333; color: white; padding: 14px 24px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+      font-size: 14px; display: flex; align-items: center; gap: 12px; opacity: 0; transform: translateY(20px);
+      transition: all 0.3s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.success { border-left: 4px solid #48BB78; }
+    .toast.error { border-left: 4px solid #F56565; }
+
+    @media (max-width: 1024px) {
+      .doc-header, .section-grid { grid-template-columns: repeat(2, 1fr); }
+      .field-wide, .span-2, .span-3, .span-4, .field-full { grid-column: span 2; }
+      .detail-grid { grid-template-columns: 1fr; }
+      .dashboard-toolbar { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 768px) {
+      .layout { flex-direction: column; }
+      .sidebar { width: 100%; display: flex; overflow-x: auto; padding: 10px; border-bottom: 1px solid #E6E0D8;}
+      .menu-btn { width: auto; flex-shrink: 0; margin-bottom: 0; margin-right: 10px; }
+      .doc-header, .section-grid { grid-template-columns: 1fr; }
+      .field-wide, .span-2, .span-3, .span-4, .field-full { grid-column: span 1; }
+      .content { padding: 16px; }
+      .dashboard-header { align-items: flex-start; gap: 16px; flex-direction: column; }
+      .dashboard-toolbar { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+
+<body>
+
+<!-- TOP NAVBAR -->
+<div class="topbar">
+  <div class="topbar-brand"><i class="ph ph-files"></i> Inter-Coordination System</div>
+  <div class="topbar-user"><i class="ph ph-user"></i> แผนกขาย (ผู้ขอราคา) <i class="ph ph-caret-down"></i></div>
+</div>
+
+<div class="layout">
+  <!-- SIDEBAR -->
+  <div class="sidebar">   
+    <button class="menu-btn active" onclick="showDashboard()"><i class="ph ph-squares-four"></i> หน้าแรก</button>
+    <button class="menu-btn" onclick="showCreateDocSelection()"><i class="ph ph-plus-circle"></i> สร้าง/แก้ไข เอกสาร</button>
+    <button class="menu-btn" onclick="showUpdateStatus()"><i class="ph ph-arrows-clockwise"></i> Update Status</button>
+  </div>
+
+  <div class="content">
+
+    <!-- ================= DASHBOARD ================= -->
+    <div id="dashboardView">
+      <div class="dashboard-header">
+        <div class="dashboard-title">
+          <h2>เอกสารคำขอทั้งหมด (Inbox)</h2>
+          <p>เข้าใช้งานในสิทธิ์: แผนกขาย</p>
+        </div>
+        <div style="display: flex; gap: 10px;">
+          <button class="btn-create" onclick="showCreateDocSelection()"><i class="ph ph-plus"></i> สร้างเอกสารใหม่</button>
+        </div>
+      </div>
+      <div class="dashboard-toolbar" aria-label="ตัวกรองรายการงาน">
+        <div class="dashboard-filter">
+          <label for="dashboardSearch">ค้นหารายการ</label>
+          <div class="search-wrap">
+            <i class="ph ph-magnifying-glass"></i>
+            <input id="dashboardSearch" type="search" placeholder="เลขที่งาน ลูกค้า แบรนด์ หรือหัวข้องาน..." oninput="applyDashboardFilters()">
+          </div>
+        </div>
+        <div class="dashboard-filter">
+          <label for="dashboardStatusFilter">สถานะงาน</label>
+          <select id="dashboardStatusFilter" onchange="applyDashboardFilters()"><option value="">ทุกสถานะ</option></select>
+        </div>
+        <div class="dashboard-filter">
+          <label for="dashboardTypeFilter">ประเภทเอกสาร</label>
+          <select id="dashboardTypeFilter" onchange="applyDashboardFilters()">
+            <option value="">ทุกประเภท</option><option value="SQ">ขอราคา</option>
+          </select>
+        </div>
+        <button type="button" class="filter-reset" onclick="resetDashboardFilters()"><i class="ph ph-arrow-counter-clockwise"></i> ล้างตัวกรอง</button>
+      </div>
+      <div class="dashboard-result">
+        <span id="dashboardResultCount">กำลังโหลดข้อมูล...</span>
+        <span>คลิกที่แถวเพื่อดูรายละเอียด</span>
+      </div>
+      <div class="dashboard-table-wrap">
+        <table class="dashboard-table" aria-label="รายการเอกสารคำขอ">
+          <thead><tr>
+            <th>วันที่</th><th>เลขที่งาน</th><th>ลูกค้า / รายละเอียด</th><th>ประเภทของงาน</th><th>สถานะ</th><th>ดำเนินการ</th>
+          </tr></thead>
+          <tbody id="jobTableBody">
+            <tr><td colspan="6" style="text-align:center; padding:40px; color:#888;"><i class="ph ph-spinner ph-spin" style="font-size:28px;"></i><br>กำลังโหลดข้อมูล...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+
+    <!-- ================= CREATE DOC SELECTION & FORMS ================= -->
+    <div id="createDocMasterView" class="hidden">
+      <div class="container" style="padding: 0; overflow: hidden;">
+        <div class="create-header" onclick="showDashboard()"><i class="ph ph-arrow-left"></i> สร้าง / แก้ไข เอกสาร</div>
+        <div class="type-select-container">
+          <label>เลือกประเภทเอกสารที่ต้องการ <span>*</span></label>
+          <div class="type-buttons">
+            <button id="btnCreateQuote" class="type-btn active" onclick="toggleCreateForm('quote')">
+              <i class="ph ph-currency-dollar" style="font-size:18px;"></i> ขอราคา (Quote)
+            </button>
+          </div>
+        </div>
+
+        <div style="padding: 24px 32px;">
+          <!-- FORM: QUOTE -->
+          <div id="quoteForm">
+            <div class="doc-header">
+              <div class="field"><label>วันที่ขอราคา</label><input type="date" id="quoteDate"></div>
+              <div class="field"><label>Job No</label><input id="quoteJobNo" readonly style="background:#EFEFEF; font-weight:bold;"></div>
+              <div class="field"><label>ขอราคาจาก</label><select id="quoteFrom"><option>แผนกต่างประเทศ</option><option>แผนกจัดซื้อ</option></select></div>
+              <div class="field"><label>ชื่อผู้จัดทำ</label><input id="createdBy"></div>
+              <div class="field field-wide"><label>ชื่อพนักงานขาย</label><input id="salesPerson"></div>
+              <div class="field"><label>รหัสลูกค้า</label><input id="customerCode" onblur="lookupCustomer()" placeholder="เช่น CUST001"></div>
+              <div class="field field-wide"><label>ชื่อลูกค้า</label><input id="customerName" readonly style="background:#EFEFEF;"></div>
+              <div class="field field-wide"><label>ชื่อโครงการ</label><input id="projectName"></div>          
+              <div class="field"><label>ประเภทธุรกิจ</label><input id="businessType"></div>
+              <div class="field field-wide"><label>สถานที่จัดส่ง</label><input id="shippingAddress"></div>
+              <div class="field"><label>วิธีชำระเงิน</label><select id="paymentMethod"><option>เงินสด</option><option>เครดิต 30 วัน</option></select></div>
+              <div class="field field-wide"><label>วิธีขนส่ง</label><select id="shippingMethod"><option>ทางเครื่องบิน (By Air)</option><option>ทางเรือตามรอบ (By Sea)</option></select></div>
+              <div class="field"><label>กำหนดส่งสินค้า</label><input type="date" id="deliveryDate"></div>
+              <div class="field"><label>ยอดขายปี 2024</label><input id="sales2024" readonly style="background:#F9F9F9;"></div>
+              <div class="field"><label>ยอดขายปี 2025</label><input id="sales2025" readonly style="background:#F9F9F9;"></div>
+              <div class="field"><label>ยอดขายปี 2026</label><input id="sales2026" readonly style="background:#F9F9F9;"></div>
+            </div>
+
+            <div style="margin-top: 32px; margin-bottom: 12px; color: #444; font-weight: 600; display: flex; align-items: center; gap: 8px; font-size: 16px; border-bottom: 1px solid #eee; padding-bottom: 8px;">
+              <i class="ph ph-cube"></i> รายการที่ต้องการขอราคา
+            </div>
+            <div style="overflow-x: auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th><th class="col-model">รุ่น (Part No)</th><th>ยี่ห้อ (Brand)</th>              
+                    <th class="col-product">ชื่อสินค้า / อะไหล่</th><th class="col-qty">QTY</th>
+                    <th class="col-price">ราคาหน้าเว็บ</th><th class="col-stock">Stock</th>
+                    <th>รายละเอียด</th><th>ลบ</th>
+                  </tr>
+                </thead>
+                <tbody id="quoteBody">
+                  <tr>
+                    <td>1</td>
+                    <td class="col-model"><input onblur="lookupProduct(this)" placeholder="ระบุรุ่น..."></td>
+                    <td><input></td><td class="col-product"><input></td>
+                    <td class="col-qty"><input type="number" min="1" value="1"></td>
+                    <td class="col-price"><input oninput="formatNumberInput(this)"></td>
+                    <td class="col-stock"><input readonly style="background: #F9F9F9;"></td>
+                    <td>
+                      <!-- สังเกต type="button" สำคัญมากเพื่อไม่ให้ฟอร์มโหลดหน้าใหม่ -->
+                      <button type="button" class="outline-btn" onclick="openDetailPopup(this)"><i class="ph ph-note-pencil"></i></button>
+                      <input type="hidden" class="detail"><input type="hidden" class="remark"><input type="hidden" class="img-url">
+                    </td>
+                    <td><button type="button" class="danger-btn" onclick="removeRow(this)"><i class="ph ph-trash"></i></button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div style="margin-top: 12px;">
+              <button type="button" class="submit-btn" style="background:#7A6A5A; padding: 8px 16px; border-radius: 4px; font-size: 14px;" onclick="addQuoteRow()">
+                <i class="ph ph-plus"></i> เพิ่มรายการ
+              </button>
+            </div>
+
+            <div class="doc-header theme-grey" style="margin-top: 24px; grid-template-columns: 1fr; background: #F8F7F5;">
+              <div class="field">
+                <label style="display:flex; align-items:center; gap:6px;"><i class="ph ph-file-text"></i> หมายเหตุเพิ่มเติม</label>
+                <textarea id="quoteAdditionalNote" rows="3" placeholder="ระบุหมายเหตุอื่นๆ เพิ่มเติมที่ต้องการแจ้งให้ทราบ..."></textarea>
+              </div>
+            </div>
+
+            <div class="doc-header" style="margin-top: 16px; grid-template-columns: 1fr; background:#FFF7ED; border:1px solid #FED7AA;">
+              <div class="field">
+                <label style="display:flex; align-items:center; gap:6px; color:#9A3412;">
+                  <i class="ph ph-file-arrow-up"></i> เอกสารอนุมัติขอราคา
+                </label>
+                <input
+                  type="file"
+                  id="quoteApprovalFiles"
+                  multiple
+                  accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"
+                  onchange="handleApprovalFileSelect(this)"
+                  style="background:#FFFFFF;"
+                >
+                <div style="font-size:12px; color:#7C2D12; margin-top:6px;">
+                  รองรับ PDF, Word, Excel, JPG และ PNG — ไม่เกิน 5 MB ต่อไฟล์ และรวมไม่เกิน 15 MB
+                </div>
+                <div id="quoteApprovalExisting" style="margin-top:10px;"></div>
+                <div id="quoteApprovalPreview" style="margin-top:8px; display:flex; flex-direction:column; gap:6px;"></div>
+              </div>
+            </div>
+
+            <div class="save-wrapper" style="display: flex; justify-content: center; gap: 12px;">
+              <button type="button" class="outline-btn" onclick="showDashboard()" style="padding: 12px 32px; font-size: 15px; border-color: #999; color: #555;">ย้อนกลับ</button>
+              <button type="button" id="submitQuoteButton" class="submit-btn" onclick="submitQuote()"><i class="ph ph-floppy-disk"></i> บันทึกข้อมูล</button>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+
+
+    <!-- ================= JOB DETAIL VIEW (READ-ONLY) ================= -->
+    <div id="jobDetailView" class="hidden">
+      <div class="detail-container">
+        <div class="detail-top">
+          <!-- แถบปุ่มด้านบน เพิ่มปุ่มแก้ไข และ ปุ่มยกเลิกงาน -->
+          <div style="margin-bottom:16px; display: flex; justify-content: space-between; align-items: center;">
+            <button class="outline-btn" style="border-color:#CBD5E0; color:#4A5568; padding: 6px 12px; font-size: 13px;" onclick="showDashboard()">
+              <i class="ph ph-arrow-left"></i> กลับไปหน้าแรก
+            </button>
+            <div>
+              <!-- ปุ่มแก้ไขเอกสารที่เพิ่มเข้าไปใหม่ -->
+              <button type="button" class="outline-btn" id="btnSalesEdit" onclick="editCurrentJob()" style="display: none; border-color: #2563EB; color: #2563EB; border-radius: 8px; margin-right: 8px; background: #EFF6FF;">
+                <i class="ph ph-note-pencil"></i> แก้ไขเอกสารนี้
+              </button>
+              <!-- ปุ่มยกเลิกงานสำหรับฝ่ายขาย -->
+              <button type="button" class="danger-btn" id="btnSalesCancel" onclick="showSalesCancelModal()" style="display: none; border-radius: 8px;">
+                <i class="ph ph-x-circle"></i> ยกเลิกเอกสารนี้
+              </button>
+            </div>
+          </div>
+          <div class="detail-tags" id="jdTags"></div>
+          <h2 class="detail-title" id="jdTitle" style="text-align: left !important;">Loading...</h2>
+          <div class="detail-meta">
+            <span>Job No: <strong id="jdJobNo">-</strong></span><span>|</span>
+            <span>Date: <strong id="jdDate">-</strong></span><span>|</span>
+            <span>From: <strong id="jdFrom">-</strong></span>
+          </div>
+        </div>
+
+        <div id="jdDynamicContent"><div style="padding: 20px; text-align: center; color: #A0AEC0;"><i class="ph ph-spinner ph-spin" style="font-size: 32px;"></i></div></div>
+
+        <div class="detail-section">
+          <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:8px; padding:20px;">
+            <div class="info-card-title" style="margin-bottom:12px;"><i class="ph ph-cube"></i>ประวัติการประสานงาน</div>
+
+          <div id="chatHistoryBox" style="max-height: 250px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; margin-bottom: 0px;">
+            </div>
+          
+          <div style="display: flex; flex-direction: column; gap: 10px; border-top: 1px solid #eee; padding-top:10px;">
+            <textarea id="chatInputMessage" rows="3" placeholder="พิมพ์ข้อความตอบกลับหรือแจ้งความคืบหน้า..." style="width:100%;"></textarea>
+            <div style="display: flex; gap: 10px;">
+              <input type="file" id="chatFileInput" multiple style="display:none;" onchange="handleChatFileSelect(this)">
+              <button type="button" class="outline-btn" onclick="document.getElementById('chatFileInput').click()">
+                <i class="ph ph-paperclip"></i> แนบไฟล์
+              </button>
+              <button type="button" class="submit-btn" onclick="sendChatMessage()">
+                <i class="ph ph-paper-plane-tilt"></i> ส่งข้อความ
+              </button>
+            </div>
+            <div id="filePreviewArea" style="font-size:12px; color:#718096;"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    </div> <!-- Close jobDetailView -->
+
+    <!-- ================= UPDATE STATUS ================= -->
+    <div id="updateStatusForm" class="hidden">
+      <div class="container">
+        <h2>อัปเดตสถานะงาน (Update Job Status)</h2>
+        <div style="max-width: 600px; margin: 0 auto;">
+          <div class="doc-header" style="display: flex; flex-direction: column;">
+            <div class="field"><label>Job No</label><input id="updateJobNo" placeholder="เช่น SQ-2026-0001"></div>
+            <div class="field"><label>Status</label><select id="updateStatus"><option value="">-- เลือกสถานะ --</option></select></div>
+            <div class="field"><label>Remark / หมายเหตุ</label><textarea id="updateRemark" rows="3"></textarea></div>
+          </div>
+          <div class="save-wrapper" style="border-top: none; margin-top: 10px;">
+            <button type="button" class="submit-btn" onclick="submitStatusUpdate()"><i class="ph ph-check-circle"></i> บันทึกสถานะ</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ===== POPUP DETAIL ===== -->
+<div id="detailPopup">
+  <div class="box">
+    <h3>รายละเอียดรายการสินค้า</h3>
+    <div class="field" style="margin-bottom: 12px;">
+      <label>รายละเอียด</label><textarea id="popupDetail" rows="3"></textarea>
+    </div>
+    <div class="field" style="margin-bottom: 12px;">
+      <label>Remark / หมายเหตุ</label><textarea id="popupRemark" rows="2"></textarea>
+    </div>
+    <div class="field" style="margin-bottom: 12px;">
+      <label>รูปสินค้า</label>
+      <input type="file" accept="image/*" onchange="uploadProductImage(this)" style="padding: 4px;">
+      <div style="text-align: center; margin-top: 8px;"><img id="productPreview" style="display:none; max-width: 100%; border-radius: 8px;"></div>
+    </div>
+    <input type="hidden" id="productImageUrl">
+    <div style="text-align:right; margin-top: 20px; border-top: 1px solid #eee; padding-top: 16px;">
+      <button type="button" class="outline-btn" onclick="closeDetailPopup()" style="margin-right: 8px;">ย้อนกลับ</button>
+      <button type="button" class="submit-btn" onclick="saveDetail()" style="padding: 8px 24px;">บันทึกข้อมูล</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== MODAL: ยกเลิกงานสำหรับฝ่ายขาย ===== -->
+<div id="salesCancelModal" style="position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: none; align-items: center; justify-content: center; z-index: 1000; backdrop-filter: blur(2px);">
+  <div style="background: #fff; width: 400px; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.2);">
+    <div style="background: #DC2626; color: white; padding: 16px 20px; font-weight: bold; font-size: 16px; display: flex; align-items: center; gap: 8px;">
+      <i class="ph ph-warning-circle" style="font-size: 20px;"></i> ยืนยันการยกเลิกเอกสาร
+    </div>
+    <div style="padding: 24px;">
+      <p style="margin-top: 0; color: #4B5563; font-size: 14px; line-height: 1.5;">
+        คุณแน่ใจหรือไม่ว่าต้องการ <span style="color: #DC2626; font-weight: bold;">ยกเลิก</span> เอกสารใบนี้?<br><br>
+        หากยืนยันแล้ว ระบบจะเปลี่ยนสถานะเป็น "ยกเลิก" และยุติการดำเนินการของทุกแผนกทันที
+      </p>
+      <div style="display: flex; gap: 12px; margin-top: 24px;">
+        <button onclick="closeSalesCancelModal()" class="outline-btn" style="flex: 1; justify-content: center; border-color: #D1D5DB; color: #374151;">ย้อนกลับ</button>
+        <button onclick="confirmSalesCancel()" class="submit-btn" style="flex: 1; justify-content: center; background: #DC2626;"><i class="ph ph-x-circle"></i> ยืนยันยกเลิก</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== TOAST CONTAINER ===== -->
+<div id="toast-container"></div>
+
+<script>
+// ตัวแปรสำหรับควบคุมโหมดแก้ไข
+let isEditMode = false;
+let currentJobData = null;
+
+/* =======================================================
+   TOAST NOTIFICATION SYSTEM
+======================================================= */
+function showToast(message, type = 'info') {
+  const container = document.getElementById('toast-container');
+  const toast = document.createElement('div');
+  toast.className = `toast ${type}`;
+  let icon = type === 'success' ? 'ph-check-circle' : (type === 'error' ? 'ph-warning-circle' : 'ph-info');
+  toast.innerHTML = `<i class="ph ${icon}" style="font-size: 20px;"></i> <span>${message}</span>`;
+  container.appendChild(toast);
+  setTimeout(() => toast.classList.add('show'), 10);
+  setTimeout(() => {
+    toast.classList.remove('show');
+    setTimeout(() => toast.remove(), 300);
+  }, 3000);
+}
+
+/* =======================================================
+   FILE CONVERSION (BASE64) สำหรับส่ง Email
+======================================================= */
+function getBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = () => resolve({
+      name: file.name,
+      mimeType: file.type,
+      size: file.size,
+      data: reader.result.split(',')[1] // เอาเฉพาะส่วน data ไม่เอา prefix
+    });
+    reader.onerror = error => reject(error);
+  });
+}
+
+function handleApprovalFileSelect(input) {
+  const preview = document.getElementById('quoteApprovalPreview');
+  const files = Array.from(input.files || []);
+  const maxFileBytes = 5 * 1024 * 1024;
+  const maxTotalBytes = 15 * 1024 * 1024;
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+  const oversized = files.find(file => file.size > maxFileBytes);
+
+  if (oversized || totalBytes > maxTotalBytes) {
+    input.value = '';
+    preview.innerHTML = '';
+    showToast(
+      oversized
+        ? `ไฟล์ ${oversized.name} มีขนาดเกิน 5 MB`
+        : 'เอกสารอนุมัติทั้งหมดมีขนาดรวมเกิน 15 MB',
+      'error'
+    );
+    return;
+  }
+
+  preview.innerHTML = files.length
+    ? files.map(file => `
+        <div style="display:flex; align-items:center; gap:8px; padding:8px 10px; border:1px solid #FED7AA; border-radius:6px; background:#FFFFFF;">
+          <i class="ph ph-paperclip" style="color:#C2410C;"></i>
+          <span style="flex:1; overflow:hidden; text-overflow:ellipsis;">${escapeDashboardHtml(file.name)}</span>
+          <span style="font-size:11px; color:#9A3412;">${(file.size / 1024 / 1024).toFixed(2)} MB</span>
+        </div>
+      `).join('')
+    : '';
+}
+
+function renderExistingApprovalAttachments(files) {
+  const area = document.getElementById('quoteApprovalExisting');
+  if (!area) return;
+  const attachments = Array.isArray(files) ? files : [];
+  area.innerHTML = attachments.length
+    ? `
+      <div style="font-size:12px; font-weight:600; color:#7C2D12; margin-bottom:6px;">เอกสารที่บันทึกไว้แล้ว</div>
+      ${attachments.map(file => `
+        <a href="${escapeDashboardHtml(file.fileUrl || '#')}" target="_blank" rel="noopener"
+          style="display:flex; align-items:center; gap:7px; color:#9A3412; font-size:12px; margin-bottom:5px;">
+          <i class="ph ph-file-check"></i> ${escapeDashboardHtml(file.name || 'เอกสารแนบ')}
+        </a>
+      `).join('')}
+    `
+    : '';
+}
+
+/* =======================================================
+   CHAT / COMMENT SYSTEM
+======================================================= */
+function loadChatHistory(jobNo) {
+  const box = document.getElementById('chatHistoryBox');
+  box.innerHTML = '<div>กำลังโหลดประวัติ...</div>';
+  
+  if (typeof google !== 'undefined' && google.script) {
+    google.script.run.withSuccessHandler(history => {
+      box.innerHTML = '';
+      if(history.length === 0) box.innerHTML = '<div style="color:#aaa;">ยังไม่มีประวัติการพูดคุย</div>';
+      history.forEach(msg => {
+        box.innerHTML += `
+          <div style="padding:10px; border-radius:8px; background:${msg.dept==='ต่างประเทศ'?'#EBF8FF':'#F7FAFC'}; margin-bottom:5px;">
+            <div style="font-size:11px; font-weight:bold; color:#718096;">${escapeDashboardHtml(msg.sender)} (${escapeDashboardHtml(msg.dept)}) - ${new Date(msg.time).toLocaleString('th-TH')}</div>
+            <div style="white-space:pre-line;">${escapeDashboardHtml(msg.message)}</div>
+            ${/^https?:\/\//i.test(msg.fileLink || '') ? `<a href="${escapeDashboardHtml(msg.fileLink)}" target="_blank" rel="noopener" style="font-size:12px; color:blue;">📎 ดูไฟล์แนบ</a>` : ''}
+          </div>
+        `;
+      });
+    }).getSalesJobComments(jobNo);
+  } else {
+      box.innerHTML = '<div style="color:#aaa;">ยังไม่มีประวัติการพูดคุย (โหมดจำลอง)</div>';
+  }
+}
+
+function sendChatMessage() {
+  const msg = document.getElementById('chatInputMessage').value;
+  const jobNo = document.getElementById('jdJobNo').innerText;
+  if(!msg) return;
+
+  if (typeof google !== 'undefined' && google.script) {
+    google.script.run.withSuccessHandler(() => {
+      document.getElementById('chatInputMessage').value = '';
+      loadChatHistory(jobNo);
+      showToast('ส่งข้อความสำเร็จ', 'success');
+    }).addSalesJobComment({ jobNo: jobNo, message: msg, dept: 'แผนกขาย' });
+  } else {
+    showToast('จำลองการส่งข้อความ', 'success');
+    document.getElementById('chatInputMessage').value = '';
+  }
+}
+
+function handleChatFileSelect(input) {
+  const area = document.getElementById('filePreviewArea');
+  if(input.files.length > 0) {
+      area.innerHTML = `แนบไฟล์: ${input.files[0].name}`;
+  } else {
+      area.innerHTML = '';
+  }
+}
+
+/* =======================================================
+   VIEW ROUTING
+======================================================= */
+function hideAllViews() {
+  ['dashboardView', 'createDocMasterView', 'jobDetailView', 'updateStatusForm'].forEach(id => {
+    document.getElementById(id).classList.add('hidden');
+  });
+  document.querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
+}
+
+function showDashboard() {
+  hideAllViews();
+  document.getElementById('dashboardView').classList.remove('hidden');
+  document.querySelectorAll('.menu-btn')[0].classList.add('active');
+  loadDashboardData();
+}
+
+function showCreateDocSelection() {
+  hideAllViews();
+  isEditMode = false; // ปิดโหมดแก้ไข ถ้ากดปุ่มสร้างเอกสารใหม่
+  const approvalInput = document.getElementById('quoteApprovalFiles');
+  if (approvalInput) approvalInput.value = '';
+  const approvalPreview = document.getElementById('quoteApprovalPreview');
+  if (approvalPreview) approvalPreview.innerHTML = '';
+  const approvalExisting = document.getElementById('quoteApprovalExisting');
+  if (approvalExisting) approvalExisting.innerHTML = '';
+  document.getElementById('createDocMasterView').classList.remove('hidden');
+  document.querySelectorAll('.menu-btn')[1].classList.add('active');
+  toggleCreateForm('quote'); // Default
+}
+
+function toggleCreateForm(type) {
+  const btnQt = document.getElementById("btnCreateQuote");
+  const formQt = document.getElementById("quoteForm");
+  btnQt.classList.add("active");
+  formQt.classList.remove("hidden");
+  if (!isEditMode) generateJobNo("SQ", "quoteJobNo");
+}
+
+function showUpdateStatus() {
+  hideAllViews();
+  document.getElementById('updateStatusForm').classList.remove('hidden');
+  document.querySelectorAll('.menu-btn')[2].classList.add('active');
+}
+
+function generateJobNo(type, inputId) {
+  if (typeof google !== 'undefined' && google.script) {
+    google.script.run.withSuccessHandler(no => document.getElementById(inputId).value = no).getSalesNextJobNo(type);
+  } else {
+    document.getElementById(inputId).value = `${type}-2026-${Math.floor(Math.random()*1000).toString().padStart(4, '0')}`;
+  }
+}
+
+/* =======================================================
+   DATA LOOKUP FUNCTIONS (รหัสลูกค้า / สินค้า)
+======================================================= */
+function lookupCustomer() {
+  const code = document.getElementById('customerCode').value.trim();
+  if(!code) return;
+  if (typeof google !== 'undefined' && google.script) {
+    google.script.run.withSuccessHandler(data => {
+      if(!data){ showToast('ไม่พบรหัสลูกค้า', 'error'); return; }
+      document.getElementById('customerName').value = data.name || '';
+      document.getElementById('projectName').value = data.projectName || '';
+      document.getElementById('businessType').value = data.businessType || '';
+      document.getElementById('shippingAddress').value = data.address || '';
+      document.getElementById('sales2024').value = Number(data.y2024 || 0).toLocaleString('en-US');
+      document.getElementById('sales2025').value = Number(data.y2025 || 0).toLocaleString('en-US');
+      document.getElementById('sales2026').value = Number(data.y2026 || 0).toLocaleString('en-US');
+      showToast('ดึงข้อมูลลูกค้าสำเร็จ', 'success');
+    }).getSalesCustomerFullData(code);
+  }
+}
+
+function lookupProduct(input) {
+  const model = input.value.trim();
+  if(!model) return;
+  const row = input.closest('tr');
+  if (typeof google !== 'undefined' && google.script) {
+    google.script.run.withSuccessHandler(data => {
+      if(!data){ showToast('ไม่พบรหัสสินค้า', 'error'); return; }
+      row.cells[2].querySelector('input').value = data.brand || '';
+      row.cells[3].querySelector('input').value = data.name || '';
+      row.cells[5].querySelector('input').value = Number(data.price).toLocaleString('en-US');
+      row.cells[6].querySelector('input').value = Number(data.stock).toLocaleString('en-US');
+    }).getSalesProductByModel(model);
+  }
+}
+
+/* =======================================================
+   FORM ACTIONS (เพิ่ม/ลบ แถวต่างๆ)
+======================================================= */
+function formatNumberInput(el){
+  let value = el.value.replace(/,/g,'').replace(/[^0-9.]/g,'');
+  if(!value) { el.value = ''; return; }
+  let parts = value.split('.'); parts[0] = Number(parts[0]).toLocaleString('en-US');
+  el.value = parts.join('.');
+}
+
+// Quote Rows
+function addQuoteRow(){
+  const tbody = document.getElementById('quoteBody');
+  const i = tbody.rows.length + 1;
+  const tr = document.createElement('tr');
+  tr.innerHTML = `
+    <td>${i}</td>
+    <td class="col-model"><input onblur="lookupProduct(this)" placeholder="ระบุรุ่น..."></td>
+    <td><input></td><td class="col-product"><input></td>
+    <td class="col-qty"><input type="number" min="1" value="1"></td>
+    <td class="col-price"><input oninput="formatNumberInput(this)"></td>
+    <td class="col-stock"><input readonly style="background: #F9F9F9;"></td>
+    <td>
+      <button type="button" class="outline-btn" onclick="openDetailPopup(this)"><i class="ph ph-note-pencil"></i></button>
+      <input type="hidden" class="detail"><input type="hidden" class="remark"><input type="hidden" class="img-url">
+    </td>
+    <td><button type="button" class="danger-btn" onclick="removeRow(this)"><i class="ph ph-trash"></i></button></td>
+  `;
+  tbody.appendChild(tr);
+}
+
+function removeRow(btn){
+  if(document.getElementById('quoteBody').rows.length <= 1) {
+    showToast('ต้องมีรายการอย่างน้อย 1 แถว', 'error'); return;
+  }
+  btn.closest('tr').remove();
+  [...document.getElementById('quoteBody').rows].forEach((r, idx) => r.cells[0].innerText = idx + 1);
+}
+
+/* =======================================================
+   POP-UP DETAILS (ส่วนรายละเอียดสินค้าแต่ละแถว)
+======================================================= */
+let currentRow = null;
+
+function openDetailPopup(btn) {
+  currentRow = btn.closest('tr');
+  document.getElementById("popupDetail").value = currentRow.querySelector(".detail")?.value || "";
+  document.getElementById("popupRemark").value = currentRow.querySelector(".remark")?.value || "";
+  document.getElementById("productImageUrl").value = currentRow.querySelector(".img-url")?.value || "";
+  
+  const imgUrl = document.getElementById("productImageUrl").value;
+  const preview = document.getElementById("productPreview");
+  if(imgUrl) { 
+    preview.src = imgUrl; 
+    preview.style.display = 'inline-block'; 
+  } else { 
+    preview.style.display = 'none'; 
+  }
+  
+  document.getElementById("detailPopup").style.display = "flex";
+}
+
+function saveDetail() {
+  if (!currentRow) return;
+  currentRow.querySelector(".detail").value = document.getElementById("popupDetail").value;
+  currentRow.querySelector(".remark").value = document.getElementById("popupRemark").value;
+  currentRow.querySelector(".img-url").value = document.getElementById("productImageUrl").value;
+  closeDetailPopup();
+  showToast('บันทึกรายละเอียดในแถวแล้ว', 'success');
+}
+
+function closeDetailPopup() {
+  document.getElementById("detailPopup").style.display = 'none';
+  currentRow = null;
+}
+
+function uploadProductImage(input) {
+  const file = input.files[0];
+  if (!file) return;
+  
+  // แปลงภาพเป็น Base64 แบบแสดงตัวอย่างบน Frontend ทันที
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    document.getElementById("productImageUrl").value = e.target.result;
+    document.getElementById("productPreview").src = e.target.result;
+    document.getElementById("productPreview").style.display = 'inline-block';
+  };
+  reader.readAsDataURL(file);
+}
+
+/* =======================================================
+   CANCEL JOB FUNCTIONS (สำหรับฝ่ายขาย)
+======================================================= */
+function showSalesCancelModal() {
+  document.getElementById('salesCancelModal').style.display = 'flex';
+}
+
+function closeSalesCancelModal() {
+  document.getElementById('salesCancelModal').style.display = 'none';
+}
+
+function confirmSalesCancel() {
+  const jobNo = document.getElementById('jdJobNo').innerText;
+  
+  if (typeof google !== 'undefined' && google.script) {
+    google.script.run
+      .withSuccessHandler(() => {
+        showToast("ยกเลิกงานสำเร็จ", 'success');
+        closeSalesCancelModal();
+        showDashboard();
+      })
+      .withFailureHandler(err => {
+        showToast(err.message, 'error');
+        closeSalesCancelModal();
+      })
+      .insertSalesStatusLog(jobNo, 'ยกเลิก', 'ผู้ขอยกเลิกเอกสารนี้');
+  } else {
+    showToast("จำลองการยกเลิกงานสำเร็จ", 'success');
+    closeSalesCancelModal();
+    showDashboard();
+  }
+}
+
+/* =======================================================
+   EDIT JOB FUNCTION (แกะข้อมูลเดิมเข้าสู่ฟอร์ม)
+======================================================= */
+function editCurrentJob() {
+  if(!currentJobData) return;
+  isEditMode = true; // เปิดสวิตช์โหมดแก้ไขข้อมูล
+  
+  hideAllViews();
+  document.getElementById('createDocMasterView').classList.remove('hidden');
+  
+  const isQt = String(currentJobData.jobNo).toUpperCase().startsWith('SQ');
+  
+  if(isQt) {
+    // แกะข้อมูลเข้าฟอร์มขอราคา (Quote)
+    toggleCreateForm('quote');
+    document.getElementById("quoteJobNo").value = currentJobData.jobNo;
+    document.getElementById("quoteDate").value = currentJobData.date || new Date().toISOString().split('T')[0];
+    document.getElementById("quoteFrom").value = currentJobData.quoteFrom || 'แผนกต่างประเทศ';
+    document.getElementById("createdBy").value = currentJobData.createdBy || '';
+    document.getElementById("salesPerson").value = currentJobData.salesPerson || '';
+    document.getElementById("customerCode").value = currentJobData.customerCode || '';
+    document.getElementById("customerName").value = currentJobData.customer || '';
+    document.getElementById("projectName").value = currentJobData.projectName || '';
+    document.getElementById("businessType").value = currentJobData.businessType || '';
+    document.getElementById("shippingAddress").value = currentJobData.shippingAddress || '';
+    document.getElementById("paymentMethod").value = currentJobData.paymentMethod || 'เงินสด';
+    document.getElementById("shippingMethod").value = currentJobData.shippingMethod || 'ทางเครื่องบิน (By Air)';
+    document.getElementById("deliveryDate").value = currentJobData.deliveryDate || '';
+    
+    document.getElementById("sales2024").value = currentJobData.sales24 ? Number(currentJobData.sales24.replace(/,/g,'')).toLocaleString() : '';
+    document.getElementById("sales2025").value = currentJobData.sales25 ? Number(currentJobData.sales25.replace(/,/g,'')).toLocaleString() : '';
+    document.getElementById("sales2026").value = currentJobData.sales26 ? Number(currentJobData.sales26.replace(/,/g,'')).toLocaleString() : '';
+
+    
+    // โหลดรายการอะไหล่ลงตารางย้อนกลับมาให้
+    const tbody = document.getElementById('quoteBody');
+    tbody.innerHTML = ''; // ล้างแถวเปล่าออกก่อน
+    
+    if(currentJobData.items && currentJobData.items.length > 0) {
+      currentJobData.items.forEach((item, idx) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${idx + 1}</td>
+          <td class="col-model"><input value="${escapeDashboardHtml(item.partNo)}" onblur="lookupProduct(this)" placeholder="ระบุรุ่น..."></td>
+          <td><input value="${escapeDashboardHtml(item.brand)}"></td>
+          <td class="col-product"><input value="${escapeDashboardHtml(item.name)}"></td>
+          <td class="col-qty"><input type="number" min="1" value="${item.qty || 1}"></td>
+          <td class="col-price"><input value="${item.webPrice ? Number(item.webPrice).toLocaleString() : ''}" oninput="formatNumberInput(this)"></td>
+          <td class="col-stock"><input value="${item.stock ? Number(item.stock).toLocaleString() : ''}" readonly style="background: #F9F9F9;"></td>
+          <td>
+            <button type="button" class="outline-btn" onclick="openDetailPopup(this)"><i class="ph ph-note-pencil"></i></button>
+            <input type="hidden" class="detail" value="${escapeDashboardHtml(item.detail)}"><input type="hidden" class="remark" value="${escapeDashboardHtml(item.remark)}"><input type="hidden" class="img-url" value="${escapeDashboardHtml(item.imageUrl)}">
+          </td>
+          <td><button type="button" class="danger-btn" onclick="removeRow(this)"><i class="ph ph-trash"></i></button></td>
+        `;
+        tbody.appendChild(tr);
+      });
+    } else {
+      addQuoteRow(); // ถ้าไม่มีรายการ ให้สร้างไว้ 1 แถวเริ่มต้น
+    }
+    document.getElementById("quoteAdditionalNote").value = currentJobData.additionalNote || '';
+    document.getElementById("quoteApprovalFiles").value = '';
+    document.getElementById("quoteApprovalPreview").innerHTML = '';
+    renderExistingApprovalAttachments(currentJobData.approvalAttachments || []);
+    
+  }
+}
+
+/* =======================================================
+   SUBMIT FUNCTIONS (บันทึกข้อมูล)
+======================================================= */
+
+async function submitQuote() {
+  const jobNo = document.getElementById("quoteJobNo").value;
+  if(!jobNo){ showToast("ไม่พบ Job No", 'error'); return; }
+
+  const rows = document.querySelectorAll("#quoteBody tr");
+  const items = [];
+  rows.forEach(r => {
+    const model = r.cells[1].querySelector('input')?.value || '';
+    const brand = r.cells[2].querySelector('input')?.value || '';
+    const name = r.cells[3].querySelector('input')?.value || '';
+    const qty = r.cells[4].querySelector('input')?.value || 0;
+    const price = r.cells[5].querySelector('input')?.value.replace(/,/g,'') || 0;
+    const stock = r.cells[6].querySelector('input')?.value.replace(/,/g,'') || 0;
+    const detailText = r.querySelector('.detail')?.value || '';
+    const remarkText = r.querySelector('.remark')?.value || '';
+    const imgUrl = r.querySelector('.img-url')?.value || ''; 
+
+    if(model){
+      items.push({ 
+        partNo: model, brand: brand, partName: name, qty: Number(qty),
+        oldPrice: Number(price), stock: Number(stock), detail: detailText,
+        remark: remarkText,
+        imageFile: imgUrl 
+      });
+    }
+  });
+
+  const approvalInput = document.getElementById('quoteApprovalFiles');
+  const approvalFiles = Array.from(approvalInput?.files || []);
+  let approvalAttachments = [];
+  try {
+    approvalAttachments = await Promise.all(approvalFiles.map(getBase64));
+  } catch (error) {
+    showToast('ไม่สามารถอ่านเอกสารอนุมัติได้ กรุณาเลือกไฟล์ใหม่', 'error');
+    return;
+  }
+
+  const payload = {
+    jobNo: jobNo,
+    date: document.getElementById("quoteDate").value,
+    quoteFrom: document.getElementById("quoteFrom").value,
+    createdBy: document.getElementById("createdBy").value,
+    salesPerson: document.getElementById("salesPerson").value,
+    customerCode: document.getElementById("customerCode").value,
+    customer: document.getElementById("customerName").value,
+    projectName: document.getElementById("projectName").value,
+    businessType: document.getElementById("businessType").value,
+    shippingAddress: document.getElementById("shippingAddress").value,
+    paymentMethod: document.getElementById("paymentMethod").value,
+    shippingMethod: document.getElementById("shippingMethod").value,
+    deliveryDate: document.getElementById("deliveryDate").value,
+    sales2024: document.getElementById("sales2024").value,
+    sales2025: document.getElementById("sales2025").value,
+    sales2026: document.getElementById("sales2026").value,
+    additionalNote: document.getElementById("quoteAdditionalNote").value,
+    approvalAttachments: approvalAttachments,
+    items: items
+  };
+
+  const targetFunction = isEditMode ? 'updateSalesQuoteJob' : 'createSalesQuoteJob';
+
+  if (typeof google !== 'undefined' && google.script) {
+    const btn = document.getElementById('submitQuoteButton');
+    const oriText = btn.innerHTML;
+    btn.innerHTML = '<i class="ph ph-spinner ph-spin"></i> กำลังบันทึก...'; btn.disabled = true;
+
+    google.script.run
+      .withSuccessHandler((job) => {
+        showToast(isEditMode ? "บันทึกอัปเดตขอราคาสำเร็จ: " + job : "บันทึกขอราคาสำเร็จ: " + job, 'success');
+        btn.innerHTML = oriText; btn.disabled = false;
+        isEditMode = false;
+        resetForm('quote');
+        showDashboard();
+      })
+      .withFailureHandler(err => {
+        showToast(err.message, 'error');
+        btn.innerHTML = oriText; btn.disabled = false;
+      })
+      [targetFunction](payload);
+  } else {
+    showToast("จำลองการบันทึกสำเร็จ: " + jobNo, 'success');
+    isEditMode = false;
+    resetForm('quote');
+    showDashboard();
+  }
+}
+
+function submitStatusUpdate() {
+  const jobNo = document.getElementById("updateJobNo").value.trim();
+  const status = document.getElementById("updateStatus").value;
+  const remark = document.getElementById("updateRemark").value;
+
+  if(!jobNo || !status){ showToast("กรุณากรอก Job No และเลือกสถานะ", 'error'); return; }
+
+  if (typeof google !== 'undefined' && google.script) {
+    google.script.run
+      .withSuccessHandler(() => {
+        showToast("อัปเดตสถานะเรียบร้อย", 'success');
+        document.getElementById("updateRemark").value = '';
+      })
+      .withFailureHandler(err => showToast(err.message, 'error'))
+      .insertSalesStatusLog(jobNo, status, remark);
+  } else {
+    showToast("จำลองอัปเดตสถานะเรียบร้อย", 'success');
+  }
+}
+
+/* =======================================================
+   DASHBOARD / JOB DETAIL RENDER 
+======================================================= */
+function loadDashboardData() {
+  const tableBody = document.getElementById('jobTableBody');
+  tableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:40px; color:#888;"><i class="ph ph-spinner ph-spin" style="font-size:28px;"></i><br>กำลังโหลดข้อมูล...</td></tr>';
+  document.getElementById('dashboardResultCount').textContent = 'กำลังโหลดข้อมูล...';
+  
+  if (typeof google !== 'undefined' && google.script) {
+     google.script.run.withSuccessHandler(renderDashboardCards).withFailureHandler(err => showToast(err.message, 'error')).getSalesDashboardData();
+  } else {
+    setTimeout(() => {
+      renderDashboardCards([
+        { jobNo: 'SQ-2026-0001', type: 'SQ', status: 'รอต่างประเทศ', title: 'ขอราคาเครื่อง / สินค้า / อะไหล่', customer: 'บริษัท ตัวอย่าง จำกัด', date: '2026-03-05' }
+      ]);
+    }, 600);
+  }
+}
+
+let dashboardJobs = [];
+
+function normalizeDashboardJobNoKey(value) {
+  return String(value == null ? '' : value)
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200D\u2060\uFEFF]/g, '')
+    .replace(/\s+/g, '')
+    .replace(/[‐‑‒–—−]/g, '-')
+    .toUpperCase();
+}
+
+function getUniqueDashboardJobs(jobs) {
+  const seenJobNos = new Set();
+  return (Array.isArray(jobs) ? jobs : []).filter(job => {
+    if (!job) return false;
+    const normalizedJobNo = normalizeDashboardJobNoKey(job.jobNo);
+    // หน้าฝ่ายขายรับเฉพาะเอกสาร SQ เท่านั้น
+    if (!/^SQ-\d{4}-\d{4}$/.test(normalizedJobNo)) return false;
+    if (!normalizedJobNo || seenJobNos.has(normalizedJobNo)) return false;
+    seenJobNos.add(normalizedJobNo);
+    return true;
+  });
+}
+
+function renderDashboardCards(jobs) {
+  dashboardJobs = getUniqueDashboardJobs(jobs);
+  populateDashboardStatusFilter();
+  applyDashboardFilters();
+}
+
+function populateDashboardStatusFilter() {
+  const select = document.getElementById('dashboardStatusFilter');
+  const currentValue = select.value;
+  const statuses = [...new Set(dashboardJobs.map(job => String(job.status || 'ไม่ระบุสถานะ')))]
+    .sort((a, b) => a.localeCompare(b, 'th'));
+  select.innerHTML = '<option value="">ทุกสถานะ</option>' +
+    statuses.map(status => `<option value="${escapeDashboardHtml(status)}">${escapeDashboardHtml(status)}</option>`).join('');
+  select.value = statuses.includes(currentValue) ? currentValue : '';
+}
+
+function applyDashboardFilters() {
+  const search = (document.getElementById('dashboardSearch')?.value || '').trim().toLocaleLowerCase('th');
+  const status = document.getElementById('dashboardStatusFilter')?.value || '';
+  const type = document.getElementById('dashboardTypeFilter')?.value || '';
+  const filteredJobs = dashboardJobs.filter(job => {
+    const jobType = 'SQ';
+    const searchable = [job.jobNo, job.status, job.title, job.customer, job.brand, job.date].filter(Boolean).join(' ').toLocaleLowerCase('th');
+    return (!search || searchable.includes(search)) &&
+      (!status || String(job.status || 'ไม่ระบุสถานะ') === status) &&
+      (!type || jobType === type);
+  });
+  renderDashboardTable(filteredJobs);
+  document.getElementById('dashboardResultCount').textContent = `แสดง ${filteredJobs.length} จาก ${dashboardJobs.length} รายการ`;
+}
+
+function resetDashboardFilters() {
+  document.getElementById('dashboardSearch').value = '';
+  document.getElementById('dashboardStatusFilter').value = '';
+  document.getElementById('dashboardTypeFilter').value = '';
+  applyDashboardFilters();
+}
+
+function renderDashboardTable(jobs) {
+  const tableBody = document.getElementById('jobTableBody');
+  if (!jobs.length) {
+    tableBody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:42px; color:#94A3B8;"><i class="ph ph-magnifying-glass" style="font-size:28px;"></i><br>ไม่พบรายการที่ตรงกับเงื่อนไข</td></tr>';
+    return;
+  }
+
+  tableBody.innerHTML = jobs.map(job => {
+    const jobNo = String(job.jobNo || '-');
+    const isQt = String(job.type || '').toUpperCase() === 'SQ' || jobNo.toUpperCase().startsWith('SQ');
+    const status = String(job.status || 'ไม่ระบุสถานะ');
+    const isCancel = status === 'ยกเลิก';
+    const typeBadgeClass = isQt ? 'qt' : 'sv';
+    const typeLabel = isQt ? 'ขอราคา' : 'ขอราคา';
+    const statusStyle = isCancel ? 'background:#FEE2E2;color:#991B1B;' :
+      (status.includes('ปิด') || status.includes('ตอบกลับ') ? 'background:#DCFCE7;color:#166534;' :
+      (status.includes('หัวหน้า') ? 'background:#FFEDD5;color:#9A3412;' : ''));
+    const encodedJobNo = encodeURIComponent(jobNo);
+    return `
+      <tr class="${isCancel ? 'status-cancel' : ''}" onclick="openJobDetail(decodeURIComponent('${encodedJobNo}'))">
+        <td class="date-cell">${escapeDashboardHtml(formatDashboardDate(job.date))}</td>
+        <td class="job-no">${escapeDashboardHtml(jobNo)}</td>
+        <td><div class="job-title">[${escapeDashboardHtml(job.brand || '-')}] ${escapeDashboardHtml(job.title || 'ไม่มีระบุเรื่อง')}</div><div class="job-subtitle">${escapeDashboardHtml(job.customer || 'ไม่ระบุลูกค้า')}</div></td>
+        <td><span class="type-badge ${typeBadgeClass}">${escapeDashboardHtml(typeLabel)}</span></td>
+        <td><span class="status-badge" style="${statusStyle}">${escapeDashboardHtml(status)}</span></td>
+        <td><button type="button" class="open-job-btn" onclick="event.stopPropagation(); openJobDetail(decodeURIComponent('${encodedJobNo}'))"><i class="ph ph-eye"></i> เปิดงาน</button></td>
+      </tr>`;
+  }).join('');
+}
+
+function formatDashboardDate(value) {
+  if (!value) return '-';
+  const raw = String(value).trim();
+  const directMatch = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (directMatch) {
+    let year = Number(directMatch[3]);
+    if (year > 2400) year -= 543;
+    return `${String(directMatch[1]).padStart(2, '0')}/${String(directMatch[2]).padStart(2, '0')}/${year}`;
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return raw;
+  return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`;
+}
+
+function escapeDashboardHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[char]));
+}
+
+function openJobDetail(jobNo) {
+  hideAllViews();
+  isEditMode = false; // Reset โหมดแก้ไข
+  document.getElementById('jobDetailView').classList.remove('hidden');
+  document.getElementById('jdDynamicContent').innerHTML = '<div style="padding: 40px; text-align: center; color: #A0AEC0;"><i class="ph ph-spinner ph-spin" style="font-size: 32px;"></i> กำลังโหลดข้อมูล...</div>';
+  
+  if (typeof google !== 'undefined' && google.script) {
+    google.script.run
+      .withSuccessHandler(data => {
+        currentJobData = data; // เก็บข้อมูลลงตัวแปรกลางไว้ใช้ตอนแก้ไข
+        renderJobDetail(data);
+        
+        // แสดงปุ่มแก้ไขหากสถานะยังไม่ได้เดินไปถึงต้นทุน
+        const btnEdit = document.getElementById('btnSalesEdit');
+        if (btnEdit) {
+          if(data.status === 'เตรียมส่ง RFQ' || data.status === 'เปิดงาน' || data.status === 'รอดำเนินการ') {
+            btnEdit.style.display = 'inline-flex';
+          } else {
+            btnEdit.style.display = 'none';
+          }
+        }
+      })
+      .withFailureHandler(err => { showToast(err.message, 'error'); showDashboard(); })
+      .getSalesJobDetail(jobNo);
+    loadChatHistory(jobNo);
+  } else {
+    setTimeout(() => {
+      const mockData = {
+          jobNo: jobNo, type: 'SQ', date: '2026-03-05', status: 'เตรียมส่ง RFQ', notifier: 'พนักงานขาย',
+          title: 'จำลองข้อมูลเอกสาร ' + jobNo, customer: 'บริษัท ตัวอย่าง จำกัด', branch: 'สาขาทดสอบ', brand: 'TEST_BRAND', model: 'M-1234', leadTime: '30-45 วัน'
+      };
+      currentJobData = mockData;
+      renderJobDetail(mockData);
+      document.getElementById('btnSalesEdit').style.display = 'inline-flex';
+      loadChatHistory(jobNo);
+    }, 500);
+  }
+}
+
+function renderJobDetail(data) {
+  const isQt = String(data.jobNo).toUpperCase().startsWith('SQ');
+  
+  const formatSales = (val) => {
+    if (!val || val === '-') return '-';
+    const num = Number(val.toString().replace(/,/g, ''));
+    return isNaN(num) ? val : num.toLocaleString('en-US');
+  };
+  
+  document.getElementById('jdTitle').textContent = data.title || (isQt ? 'เอกสารขอราคา' : 'เอกสารขอราคา');
+  document.getElementById('jdJobNo').textContent = data.jobNo;
+  document.getElementById('jdDate').textContent = data.date ? new Date(data.date).toISOString().split('T')[0] : '-';
+  document.getElementById('jdFrom').textContent = data.notifier || data.createdBy || '-';
+  
+  const btnCancel = document.getElementById('btnSalesCancel');
+  if (btnCancel) {
+    if (data.status !== 'ยกเลิก' && data.status !== 'ปิดงาน') {
+      btnCancel.style.display = 'inline-flex';
+    } else {
+      btnCancel.style.display = 'none';
+    }
+  }
+
+  const tagsHtml = `
+    <span class="type-badge ${isQt ? 'qt' : 'sv'}">
+      ${isQt ? '<i class="ph ph-currency-dollar"></i> ประเภท: ขอราคา (Quote)' : '<i class="ph ph-warning-circle"></i> ประเภท: ขอราคา (Quote)'}
+    </span>
+    <span class="status-badge" style="${data.status === 'ยกเลิก' ? 'background:#FEE2E2; color:#991B1B;' : ''}">
+      <i class="ph ph-globe"></i> ${escapeDashboardHtml(data.status || 'รอดำเนินการ')}
+    </span>
+  `;
+  document.getElementById('jdTags').innerHTML = tagsHtml;
+
+  let contentHtml = '';
+  if (isQt) {
+    let itemsRows = (data.items || []).map(item => `
+      <tr style="border-bottom: 1px solid #E2E8F0;">
+        <td style="text-align:left; font-weight:600; padding:10px;">${escapeDashboardHtml(item.model || '-')}</td>
+        <td style="text-align:left; padding:10px;">${escapeDashboardHtml(item.brand || '-')}</td>
+        <td style="text-align:left; padding:10px;">${escapeDashboardHtml(item.name || '-')}</td>
+        <td style="padding:10px; text-align:center;"><strong>${escapeDashboardHtml(item.qty || 0)}</strong></td>
+        <td style="padding:10px; color:#718096; font-size:11px;">${escapeDashboardHtml([item.detail, item.remark].filter(Boolean).join(' / ') || '-')}</td>
+        <td style="padding:10px; font-weight:600; color:#4A5568; text-align:right;">${item.webPrice ? Number(item.webPrice).toLocaleString() : '-'}</td>
+        <td style="color:#48BB78; font-weight:600; padding:10px; text-align:right;">${item.price && item.price !== '-' ? Number(item.price).toLocaleString() : '-'}</td>
+      </tr>
+    `).join('');
+    if(!itemsRows) itemsRows = `<tr><td colspan="7" style="padding:20px; text-align:center;">ไม่มีรายการสินค้า</td></tr>`;
+
+    const approvalFilesHtml = (data.approvalAttachments || []).length
+      ? data.approvalAttachments.map(file => `
+          <a href="${escapeDashboardHtml(file.fileUrl || '#')}" target="_blank" rel="noopener"
+            style="display:flex; align-items:center; gap:8px; padding:9px 11px; background:#FFFFFF; border:1px solid #FED7AA; border-radius:7px; color:#9A3412; text-decoration:none;">
+            <i class="ph ph-file-check"></i>
+            <span>${escapeDashboardHtml(file.name || 'เอกสารอนุมัติ')}</span>
+          </a>
+        `).join('')
+      : '<div style="color:#9CA3AF; font-size:13px;">ไม่มีเอกสารอนุมัติแนบไว้</div>';
+
+    contentHtml = `
+      <div class="detail-grid">
+        <div class="info-card">
+          <div class="info-card-title"><i class="ph ph-buildings"></i> ข้อมูลลูกค้าและโปรเจค</div>
+          <div class="info-row"><span class="info-label">ลูกค้า:</span><span class="info-value">${escapeDashboardHtml(data.customer || '-')}</span></div>
+          <div class="info-row"><span class="info-label">โปรเจค:</span><span class="info-value">${escapeDashboardHtml(data.projectName || '-')}</span></div>
+          <div class="info-row"><span class="info-label">สถานที่จัดส่ง:</span><span class="info-value">${escapeDashboardHtml(data.shippingAddress || '-')}</span></div>
+          <div class="info-row"><span class="info-label">การจัดส่ง:</span><span class="info-value">${escapeDashboardHtml(data.shippingMethod || '-')}</span></div>
+          <div class="info-row"><span class="info-label">ยอดขายปี 2024:</span><span class="info-value font-bold text-gray-800">${formatSales(data.sales24)}</span></div>
+          <div class="info-row"><span class="info-label">ยอดขายปี 2025:</span><span class="info-value font-bold text-gray-800">${formatSales(data.sales25)}</span></div>
+          <div class="info-row"><span class="info-label">ยอดขายปี 2026:</span><span class="info-value font-bold text-gray-800">${formatSales(data.sales26)}</span></div>
+          <div class="info-row"><span class="info-label">หมายเหตุเพิ่มเติม:</span><span class="info-value" style="white-space:pre-line;">${escapeDashboardHtml(data.requestNote || '-')}</span></div>
+        </div>
+      </div>
+      <div class="detail-section">
+        <div style="background:#FFF7ED; border:1px solid #FED7AA; border-radius:8px; padding:20px;">
+          <div class="info-card-title" style="margin-bottom:12px; color:#9A3412;">
+            <i class="ph ph-file-text"></i> เอกสารอนุมัติขอราคา
+          </div>
+          <div style="display:flex; flex-direction:column; gap:7px;">${approvalFilesHtml}</div>
+        </div>
+      </div>
+      <div class="detail-section">
+        <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:8px; padding:20px;">
+          <div class="info-card-title" style="margin-bottom:12px;"><i class="ph ph-cube"></i> รายการสินค้า / อะไหล่ที่แจ้งขอราคา</div>
+          <table style="margin-bottom:0; background:#fff;">
+            <thead>
+              <tr style="background:#EDF2F7; font-size:12px;">
+                <th style="text-align:left; padding:10px;">รุ่น (MODEL)</th>
+                <th style="text-align:left; padding:10px;">ยี่ห้อ (BRAND)</th>
+                <th style="text-align:left; padding:10px;">ชื่อสินค้า (NAME)</th>
+                <th style="padding:10px; text-align:center;">QTY</th>
+                <th style="padding:10px;">รายละเอียดอ้างอิง</th>
+                <th style="padding:10px; text-align:right;">ราคาหน้าเว็บ (WEB PRICE)</th>
+                <th style="color:#38A169; padding:10px; text-align:right;">ราคาเสนอขาย (SELLING PRICE)</th>
+              </tr>
+            </thead>
+            <tbody>${itemsRows}</tbody>
+          </table>
+          
+          <!-- ส่วนที่เพิ่มใหม่: ระยะเวลาจัดส่ง, หมายเหตุและวันที่แจ้งราคา -->
+          <div style="margin-top: 16px; display: flex; flex-direction: column; gap: 12px;">
+            <!-- ระยะเวลาจัดส่ง -->
+            <div style="background: #EFF6FF; border: 1px solid #BFDBFE; padding: 12px 16px; border-radius: 8px;">
+              <div style="font-weight: bold; color: #1E3A8A; margin-bottom: 4px; font-size: 13px;"><i class="ph ph-truck"></i> ระยะเวลาจัดส่ง (Lead Time):</div>
+              <div style="color: #1E40AF; font-size: 14px; font-weight: 600;">${escapeDashboardHtml(data.leadTime || '-')}</div>
+            </div>
+
+            <!-- หมายเหตุและวันที่แจ้งราคา -->
+            <div style="display: flex; flex-wrap: wrap; gap: 16px;">
+              <div style="flex: 1; min-width: 250px; background: #FEF3C7; border: 1px solid #FDE047; padding: 12px 16px; border-radius: 8px;">
+                <div style="font-weight: bold; color: #854D0E; margin-bottom: 4px; font-size: 13px;"><i class="ph ph-chat-text"></i> หมายเหตุการทำราคา (จากแผนกต้นทุน/ต่างประเทศ):</div>
+                <div style="color: #713F12; font-size: 13px; white-space: pre-line;">${escapeDashboardHtml(data.pricingRemark || '-')}</div>
+              </div>
+              <div style="min-width: 200px; background: #F0FDF4; border: 1px solid #BBF7D0; padding: 12px 16px; border-radius: 8px;">
+                <div style="font-weight: bold; color: #166534; margin-bottom: 4px; font-size: 13px;"><i class="ph ph-calendar-check"></i> วันที่แจ้งราคา:</div>
+                <div style="color: #15803D; font-size: 14px; font-weight: 600;">${data.priceDate || '-'}</div>
+              </div>
+            </div>
+          </div>
+          
+        </div>
+      </div>
+    `;
+  }
+  document.getElementById('jdDynamicContent').innerHTML = contentHtml;
+}
+
+function populateStatusDropdown(jobNo){
+  const dropdown = document.getElementById("updateStatus");
+  dropdown.innerHTML = '<option value="">-- เลือกสถานะ --</option>';
+  const SQ_STATUS = ["เตรียมส่ง RFQ","รอราคาโรงงาน","รอ Freight","รอคำนวณราคาขาย","รออนุมัติราคาขาย","แจ้งราคาขายแล้ว","ลูกค้าตอบรับ","สั่งซื้อแล้ว","ปิดงาน", "ยกเลิก"];
+  const list = jobNo.startsWith("SQ") ? SQ_STATUS : [];
+  list.forEach(s => { const opt = document.createElement("option"); opt.value = s; opt.textContent = s; dropdown.appendChild(opt); });
+}
+
+function resetForm(type) {
+  if (type === 'quote') {
+    document.querySelectorAll('#quoteForm input:not([type="date"]), #quoteForm textarea, #quoteForm select').forEach(el => el.value = '');
+    document.querySelectorAll('#quoteForm input[type="date"]').forEach(el => {
+      el.value = new Date().toISOString().split('T')[0];
+    });
+    document.getElementById('quoteApprovalFiles').value = '';
+    document.getElementById('quoteApprovalPreview').innerHTML = '';
+    document.getElementById('quoteApprovalExisting').innerHTML = '';
+
+    const tbody = document.getElementById('quoteBody');
+    tbody.innerHTML = `
+      <tr>
+        <td>1</td>
+        <td class="col-model"><input onblur="lookupProduct(this)" placeholder="ระบุรุ่น..."></td>
+        <td><input></td><td class="col-product"><input></td>
+        <td class="col-qty"><input type="number" min="1" value="1"></td>
+        <td class="col-price"><input oninput="formatNumberInput(this)"></td>
+        <td class="col-stock"><input readonly style="background: #F9F9F9;"></td>
+        <td>
+          <button type="button" class="outline-btn" onclick="openDetailPopup(this)"><i class="ph ph-note-pencil"></i></button>
+          <input type="hidden" class="detail"><input type="hidden" class="remark"><input type="hidden" class="img-url">
+        </td>
+        <td><button type="button" class="danger-btn" onclick="removeRow(this)"><i class="ph ph-trash"></i></button></td>
+      </tr>
+    `;
+  } 
+  
+}
+
+/* =======================================================
+   INITIALIZATION
+======================================================= */
+document.addEventListener('DOMContentLoaded', () => {
+  const today = new Date().toISOString().split('T')[0];
+  document.querySelectorAll('input[type=date]').forEach(i => i.value = today);
+  const jobInput = document.getElementById("updateJobNo");
+  if(jobInput){
+    jobInput.addEventListener("blur", function(){
+      this.value = this.value.trim().toUpperCase();
+      if(this.value) populateStatusDropdown(this.value);
+    });
+  }
+  showDashboard();
+});
+</script>
+
+</body>
+</html>

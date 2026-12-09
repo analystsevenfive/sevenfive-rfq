@@ -1,0 +1,9 @@
+# secrets — never commit
+.env
+*.env
+.dev.vars
+# misc
+node_modules/
+.wrangler/
+.DS_Store
+Thumbs.db
