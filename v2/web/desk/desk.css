@@ -1,0 +1,67 @@
+/* เพิ่มเติมจาก ../sales/styles.css สำหรับหน้าแผนกต่างประเทศ / ต้นทุน */
+
+/* ชิปขั้นงาน */
+.ph-free   { background: #EDEAE6; color: #4A443E; }
+.ph-work   { background: var(--warn-bg); color: var(--warn); }
+.ph-back   { background: #FDE2E0; color: #9B1C14; }
+.ph-review { background: #EADFF7; color: #5B2E91; }
+.ph-cost   { background: #DCEBFB; color: #1D4F86; }
+.ph-done   { background: #DDF1E4; color: var(--ok); }
+.ph-cancel { background: #EDEAE6; color: #6B635B; text-decoration: line-through; }
+
+.nowrap { white-space: nowrap; }
+.count-badge { display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 99px; background: var(--warn-bg);
+  color: var(--warn); font-size: 11px; font-weight: 600; text-align: center; }
+.btn.outline { border-color: var(--brand); color: var(--brand); background: #fff; }
+.btn.danger-outline { border-color: #E9B8B3; color: #9B1C14; background: #fff; }
+.btn.danger-outline:hover:not(:disabled) { background: #FDF1F0; }
+.row-gap.tight { gap: 6px; flex-wrap: nowrap; }
+
+/* หน้าทำราคา */
+.job-page { max-width: 1440px; }
+.job-grid { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; margin-top: 16px; }
+.job-main { flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.job-side { flex: 1 1 300px; min-width: 0; max-width: 400px; display: flex; flex-direction: column; gap: 16px; }
+.job-main > .card { padding: 16px; }
+.wide-steps { max-width: 900px; margin: 16px 0 4px; }
+.banner { margin-top: 12px; }
+
+.t.costing td { vertical-align: top; }
+.t.costing .in.sm { height: 34px; }
+.in.amt { text-align: right; }
+.price-in { min-width: 96px; }
+.cur-in { min-width: 76px; }
+.confirm-in { min-width: 118px; }
+.t.costing { min-width: 1080px; }
+.in.pct { width: 64px; }
+.in.need { border-color: #E08A2E; background: #FFF8EE; }
+.in.cur { width: 76px; flex: none; }
+.t tr.dim td { color: var(--muted); background: #FBFAF8; }
+.t tr.total td { background: #FBFAF8; font-weight: 600; }
+.t .amt { text-align: right; white-space: nowrap; }
+
+fieldset.ship-grid { border: 0; margin: 0; padding: 0; min-width: 0; display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+fieldset.ship-grid .span-2 { grid-column: span 2; }
+fieldset:disabled .in { background: #FBFAF8; color: var(--ink-2); }
+.money-field .in:not(.cur) { flex: 1; min-width: 0; }
+.block-label { display: block; margin-top: 12px; }
+
+.checks { list-style: none; margin: 0 0 14px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.checks li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; font-weight: 600; }
+.checks li.ok { font-weight: 400; color: var(--ink-2); }
+.checks i { flex: none; width: 18px; height: 18px; border-radius: 99px; border: 2px solid var(--field); display: flex;
+  align-items: center; justify-content: center; margin-top: 1px; }
+.checks li.ok i { background: #3C9A5F; border-color: #3C9A5F; color: #fff; }
+
+.flags { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.flags li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; background: #FFF8EE; border: 1px solid #F3D9B5;
+  color: var(--warn); padding: 8px 10px; border-radius: 8px; }
+.facts.one { grid-template-columns: 1fr; }
+.job-side .chat { max-height: 320px; }
+.page.narrow { max-width: 820px; }
+
+@media (max-width: 760px) {
+  fieldset.ship-grid .span-2 { grid-column: auto; }
+  .job-side { max-width: none; }
+}

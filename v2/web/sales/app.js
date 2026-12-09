@@ -41,7 +41,7 @@ const ICONS = {
   upload: 'M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3', check: 'M5 12l5 5 9-10',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1', edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
   logout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10', refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
-  chevron: 'M6 9l6 6 6-6', clip: 'M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7'
+  chevron: 'M6 9l6 6 6-6', bell: 'M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0', clip: 'M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7'
 };
 const Icon = ({ n, s = 18 }) => html`<svg width=${s} height=${s} viewBox="0 0 24 24" fill="none" stroke="currentColor"
   stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=${ICONS[n]} /></svg>`;
@@ -146,12 +146,46 @@ function TopBar({ me, view }) {
       <a href="#/new" class=${view === 'form' ? 'active' : ''}>สร้างเอกสารใหม่</a>
     </nav>
     <div class="user">
+      <${Bell} />
       <span class="avatar" aria-hidden="true">${(me.display_name || me.email)[0].toUpperCase()}</span>
       <span class="user-name">${me.display_name || me.email}</span>
       <button class="icon-btn" aria-label="ออกจากระบบ" title="ออกจากระบบ"
         onClick=${() => confirm('ออกจากระบบ?') && api.logout()}><${Icon} n="logout" /></button>
     </div>
   </header>`;
+}
+
+/* ==================================================================== bell */
+function Bell() {
+  const [items, setItems] = useState([]);
+  const [open, setOpen] = useState(false);
+  const box = useRef();
+  const load = useCallback(() => api.loadInbox().then(setItems).catch(() => {}), []);
+  useEffect(() => {
+    load();
+    const t = setInterval(() => { if (!document.hidden) load(); }, 60000);
+    const close = e => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('click', close);
+    return () => { clearInterval(t); document.removeEventListener('click', close); };
+  }, []);
+  const unread = items.filter(i => !i.read_at);
+  async function openItem(i) {
+    setOpen(false);
+    if (!i.read_at) { await api.markRead([i.id]).catch(fail); load(); }
+    if (i.job_no) go('job/' + i.job_no);
+  }
+  return html`<div class="bell" ref=${box}>
+    <button class="icon-btn" aria-label=${'การแจ้งเตือน' + (unread.length ? ` (${unread.length} ใหม่)` : '')}
+      aria-expanded=${open} onClick=${() => { setOpen(!open); if (!open) load(); }}>
+      <${Icon} n="bell" />${unread.length > 0 && html`<span class="bell-dot">${unread.length > 9 ? '9+' : unread.length}</span>`}</button>
+    ${open && html`<div class="bell-panel">
+      <div class="bell-head"><b>การแจ้งเตือน</b>
+        ${unread.length > 0 && html`<button class="link-btn" onClick=${async () => { await api.markRead(null).catch(fail); load(); }}>อ่านทั้งหมด</button>`}</div>
+      ${!items.length && html`<p class="muted small pad">ยังไม่มีการแจ้งเตือน</p>`}
+      ${items.map(i => html`<button key=${i.id} class=${'bell-item' + (i.read_at ? '' : ' unread')} onClick=${() => openItem(i)}>
+        <div class="small"><b>${i.job_no || ''}</b> ${i.message}</div><div class="muted xsmall">${fmtDT(i.created_at)}</div></button>`)}
+    </div>`}
+  </div>`;
 }
 
 /* =================================================================== board */
@@ -426,7 +460,9 @@ function Drawer({ jobNo, me, onClose, onChanged }) {
       ${statusPanel ? html`<form class="status-form" onSubmit=${e => { e.preventDefault(); newStatus && changeStatus(newStatus, remark); }}>
           <label>สถานะใหม่<select value=${newStatus} onChange=${e => setNewStatus(e.target.value)} required>
             <option value="">— เลือกสถานะ —</option>
-            ${api.SQ_STATUSES.map(s => html`<option key=${s} value=${s} disabled=${s === job.status}>${s}</option>`)}</select></label>
+            ${(me.is_admin || me.dept === 'ADMIN' ? api.SQ_STATUSES : api.SALES_SETTABLE)
+              .map(s => html`<option key=${s} value=${s} disabled=${s === job.status}>${s}</option>`)}</select></label>
+          ${!(me.is_admin || me.dept === 'ADMIN') && html`<p class="muted xsmall">สถานะระหว่างขอราคาเปลี่ยนโดยแผนกต่างประเทศ/ต้นทุน</p>`}
           <label>หมายเหตุ<input value=${remark} onInput=${e => setRemark(e.target.value)} placeholder="ไม่บังคับ" /></label>
           <div class="row-gap"><button class="btn primary" disabled=${busy || !newStatus}>บันทึกสถานะ</button>
             <button type="button" class="btn" onClick=${() => setStatusPanel(false)}>ยกเลิก</button></div>

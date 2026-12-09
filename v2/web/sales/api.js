@@ -35,6 +35,8 @@ export function stageOf(status) {
   return STATUS_ALIASES[raw.toLowerCase()] || 'prep';
 }
 export const EDITABLE_STATUSES = ['เตรียมส่ง RFQ', 'เปิดงาน', 'รอดำเนินการ'];
+// สถานะที่ฝ่ายขายเปลี่ยนเองได้ (ขั้นระหว่างทางเป็นของต่างประเทศ/ต้นทุน) — ตรงกับ rfq.sales_settable_statuses()
+export const SALES_SETTABLE = ['ลูกค้าตอบรับ', 'สั่งซื้อแล้ว', 'ปิดงาน', 'ยกเลิก'];
 // ปุ่มลัดของฝ่ายขาย: สถานะถัดไปที่ฝ่ายขายเป็นคนเปลี่ยน
 export const NEXT_ACTION = {
   'แจ้งราคาขายแล้ว': { to: 'ลูกค้าตอบรับ', label: 'ลูกค้าตอบรับแล้ว' },
@@ -103,6 +105,15 @@ export async function setStatus(jobNo, status, remark) {
 export async function addComment(jobNo, message) {
   return must(await sb.rpc('add_job_comment', { p_job_no: jobNo, p_message: message, p_dept_label: 'แผนกขาย', p_file_link: '' }));
 }
+/* ------------------------------------------------------------------ กระดิ่ง */
+export async function loadInbox() {
+  return must(await sb.from('inbox').select('id,job_no,kind,message,created_at,read_at')
+    .order('created_at', { ascending: false }).limit(40));
+}
+export async function markRead(ids) {
+  return must(await sb.rpc('inbox_mark_read', { p_ids: ids || null }));
+}
+
 export async function peekNextNo() {
   return must(await sb.rpc('peek_next_job_no', { p_prefix: 'SQ' }));
 }
