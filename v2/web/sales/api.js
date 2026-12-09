@@ -20,10 +20,17 @@ export const STAGES = [
   { key: 'won',    label: 'ลูกค้าตอบรับ',  statuses: ['ลูกค้าตอบรับ', 'สั่งซื้อแล้ว'] },
   { key: 'closed', label: 'ปิดงาน',       statuses: ['ปิดงาน'] }
 ];
+// ค่าที่มีคนพิมพ์ลงชีตเดิมเองโดยตรง (ไม่ได้มาจากแอป) เช่น "Completed"
+const STATUS_ALIASES = {
+  completed: 'closed', complete: 'closed', done: 'closed', closed: 'closed', 'เสร็จสิ้น': 'closed', 'เสร็จแล้ว': 'closed',
+  cancel: 'cancel', cancelled: 'cancel', canceled: 'cancel'
+};
 export function stageOf(status) {
-  if (status === 'ยกเลิก') return 'cancel';
-  const s = STAGES.find(x => x.statuses.includes(status));
-  return s ? s.key : 'prep';
+  const raw = String(status || '').trim();
+  if (raw === 'ยกเลิก') return 'cancel';
+  const s = STAGES.find(x => x.statuses.includes(raw));
+  if (s) return s.key;
+  return STATUS_ALIASES[raw.toLowerCase()] || 'prep';
 }
 export const EDITABLE_STATUSES = ['เตรียมส่ง RFQ', 'เปิดงาน', 'รอดำเนินการ'];
 // ปุ่มลัดของฝ่ายขาย: สถานะถัดไปที่ฝ่ายขายเป็นคนเปลี่ยน
