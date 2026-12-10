@@ -266,7 +266,7 @@ function pushDirtyJobsToSheet_() {
         new Date(job.created_at), updAt, updBy
       ];
       if (row > 0) master.getRange(row, 1, 1, MASTER_COLS).setValues([masterRow]);
-      else master.appendRow(masterRow);
+      else appendRows_(master, [masterRow]);
 
       // --- detail (เฉพาะเมื่อรายการสินค้าเปลี่ยน)
       let pricingHash = job.sheet_pricing_hash;
@@ -281,7 +281,7 @@ function pushDirtyJobsToSheet_() {
             numOrBlank_(it.selling_price), it.lead_time || '', it.pricing_remark || '',
             toDate_(it.price_date) || '', new Date(it.created_at), now];
         });
-        if (rows.length) detail.getRange(detail.getLastRow() + 1, 1, rows.length, DETAIL_COLS).setValues(rows);
+        appendRows_(detail, rows);
         pricingHash = pricingHash_(rows);
       }
 
@@ -553,9 +553,16 @@ function readNewRows_(sheet, width, lastRead) {
   if (last <= lastRead) return { rows: [], lastRow: Math.min(lastRead, Math.max(last, 1)) };
   return { rows: sheet.getRange(lastRead + 1, 1, last - lastRead, width).getValues(), lastRow: last };
 }
+// เพิ่มแถวท้ายชีต แล้วคัดลอกรูปแบบ (วันที่/ตัวเลข) จากแถวก่อนหน้า ให้หน้าตาเหมือนแถวเดิม
 function appendRows_(sheet, rows) {
   if (!rows.length) return;
-  sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+  const start = sheet.getLastRow() + 1;
+  const dest = sheet.getRange(start, 1, rows.length, rows[0].length);
+  if (start > 2) {
+    sheet.getRange(start - 1, 1, 1, rows[0].length)
+      .copyTo(dest, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+  }
+  dest.setValues(rows);
 }
 function findRow_(sheet, jobNo) {
   if (sheet.getLastRow() < 2) return -1;
