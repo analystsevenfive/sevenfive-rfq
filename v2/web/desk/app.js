@@ -5,7 +5,7 @@
 import { html, render, useState, useEffect, useMemo, useRef, useCallback }
   from 'https://cdn.jsdelivr.net/npm/htm@3.1.1/preact/standalone.module.js';
 import * as api from './api.js';
-import { landed, netFc, num, sellFromMargin, marginFromSell } from './calc.js';
+import { netFc, num } from './calc.js';
 
 /* =============================================================== utilities */
 const TZ = 'Asia/Bangkok';
@@ -186,7 +186,6 @@ function TopBar({ ctx, view, rows, switchMode }) {
     <nav class="topnav" aria-label="เมนูหลัก">
       <a href="#/" class=${view === 'queue' || view === 'job' ? 'active' : ''}>คิวงาน</a>
       ${isBoss(me) && html`<a href="#/approve" class=${view === 'approve' ? 'active' : ''}>รออนุมัติ${pending ? html` <span class="count-badge">${pending}</span>` : ''}</a>`}
-      <a href="#/rates" class=${view === 'rates' ? 'active' : ''}>อัตราแลกเปลี่ยน</a>
     </nav>
     <div class="user">
       ${switchMode && html`<div class="seg" role="group" aria-label="มุมมอง">
@@ -357,10 +356,8 @@ function costForm(job) {
   return { note: (job.costing || {}).cost_note || '',
     lines: job.job_items.map(it => {
       const l = byLine[it.line_no] || {};
-      const unit = num(l.landed_unit);
-      const sell = str(l.selling_unit);
-      return { line_no: it.line_no, qty: it.qty, confirm: l.confirm, unit,
-        margin: l.margin_pct !== null && l.margin_pct !== undefined ? str(l.margin_pct) : str(marginFromSell(unit, sell)), sell };
+      return { line_no: it.line_no, qty: it.qty, confirm: l.confirm, currency: l.currency, net_fc: l.net_fc,
+        sell: str(l.selling_unit), lead: l.lead_time || '' };
     }) };
 }
 const interPayload = f => ({
@@ -373,14 +370,13 @@ const interPayload = f => ({
     dutyPct: l.duty_pct, formPct: l.form_pct, remark: l.remark }))
 });
 
-function checklist(f, calc) {
+function checklist(f) {
   const conf = f.lines.filter(l => l.confirm === 'ยืนยันแล้ว');
   return [
     [f.lines.every(l => l.confirm !== 'รอยืนยัน'), 'ทุกรายการระบุผลจาก Supplier (ยืนยัน / ขอไม่ได้)'],
     [conf.every(l => (num(l.price_list) || 0) > 0), 'รายการที่ยืนยันแล้วมี Price List'],
     [conf.every(l => (num(l.prod_days) || 0) > 0), 'รายการที่ยืนยันแล้วมีระยะเวลาผลิต'],
-    [f.ship.freight !== '', 'ใส่ค่า Freight แล้ว (ไม่มีค่าใช้จ่ายให้ใส่ 0)'],
-    [!calc.missing.length, calc.missing.length ? 'ยังไม่มีอัตราแลกเปลี่ยน: ' + calc.missing.join(', ') : 'มีอัตราแลกเปลี่ยนครบ']
+    [f.ship.freight !== '', 'ใส่ค่า Freight แล้ว (ไม่มีค่าใช้จ่ายให้ใส่ 0)']
   ];
 }
 
@@ -396,7 +392,7 @@ function stepOf(job) {
 }
 
 function JobPage({ jobNo, ctx }) {
-  const { me, role, users, nameOf, rates, refresh } = ctx;
+  const { me, role, users, nameOf, refresh } = ctx;
   const [job, setJob] = useState(null);
   const [err, setErr] = useState('');
   const [f, setF] = useState(null);           // ฟอร์มต่างประเทศ
@@ -439,17 +435,13 @@ function JobPage({ jobNo, ctx }) {
   const showCost = c && c.inter_state === 'approved';
   const step = stepOf(job);
 
-  const calc = landed(f.lines, f.ship, rates.map);
-  const checks = checklist(f, calc);
+  const checks = checklist(f);
   const ready = checks.every(x => x[0]);
   const setShip = (k, v) => setF(Object.assign({}, f, { ship: Object.assign({}, f.ship, { [k]: v }) }));
   const setLine = (i, k, v) => { const lines = f.lines.slice(); lines[i] = Object.assign({}, lines[i], { [k]: v }); setF(Object.assign({}, f, { lines })); };
   const setCostLine = (i, k, v) => {
     const lines = cf.lines.slice();
-    const l = Object.assign({}, lines[i], { [k]: v });
-    if (k === 'margin') l.sell = str(sellFromMargin(l.unit, v));
-    if (k === 'sell') l.margin = str(marginFromSell(l.unit, v));
-    lines[i] = l; setCf(Object.assign({}, cf, { lines }));
+    lines[i] = Object.assign({}, lines[i], { [k]: v }); setCf(Object.assign({}, cf, { lines }));
   };
 
   async function run(fn, okMsg, after) {
@@ -463,7 +455,7 @@ function JobPage({ jobNo, ctx }) {
   };
   const saveCost = submit => {
     if (submit && !confirm('ส่งราคาขายให้หัวหน้าแผนกต้นทุนอนุมัติ?')) return;
-    run(() => api.costSave(jobNo, { costNote: cf.note, items: cf.lines.map(l => ({ lineNo: l.line_no, marginPct: l.margin, sellingUnit: l.sell })) }, submit),
+    run(() => api.costSave(jobNo, { costNote: cf.note, items: cf.lines.map(l => ({ lineNo: l.line_no, sellingUnit: l.sell, leadTime: l.lead })) }, submit),
       submit ? 'ส่งให้หัวหน้าแผนกต้นทุนแล้ว' : 'บันทึกแล้ว');
   };
   const review = (fn, approve) => {
@@ -473,7 +465,6 @@ function JobPage({ jobNo, ctx }) {
 
   const items = job.job_items;
   const lineIdx = Object.fromEntries(items.map((it, i) => [it.line_no, i]));
-  const costTotal = cf.lines.reduce((a, l) => a + (num(l.unit) || 0) * (num(l.qty) || 0), 0);
   const sellTotal = cf.lines.reduce((a, l) => a + (num(l.sell) || 0) * (num(l.qty) || 0), 0);
   const In = (val, on, props = {}) => html`<input class="in sm" value=${val} onInput=${e => on(e.target.value)} ...${props} />`;
 
@@ -549,7 +540,7 @@ function JobPage({ jobNo, ctx }) {
 
         <section class="card">
           <h2>2 · ขนส่งและหีบห่อ</h2>
-          <p class="muted small">ใส่ครั้งเดียวต่องาน ระบบเฉลี่ยค่าขนส่งให้แต่ละรายการตามมูลค่า</p>
+          <p class="muted small">ใส่ครั้งเดียวต่องาน</p>
           <fieldset class="ship-grid" disabled=${!canEditInter}>
             <label><span class="lb">วิธีขนส่ง</span><select class="in" value=${f.ship.ship_mode} onChange=${e => setShip('ship_mode', e.target.value)}>
               <option value="">— เลือก —</option>${api.SHIP_MODES.map(x => html`<option key=${x} value=${x}>${x}</option>`)}</select></label>
@@ -568,41 +559,22 @@ function JobPage({ jobNo, ctx }) {
           </fieldset>
         </section>
 
-        <section class="card">
-          <div class="section-head"><h2>3 · ประมาณการต้นทุนถึงคลัง (บาท)</h2>
-            <span class="muted small">${Object.entries(rates.map).filter(([k]) => k !== 'THB').map(([k, v]) => `${k} ${v}`).join(' · ') || 'ยังไม่มีอัตราแลกเปลี่ยน'} · <a href="#/rates">ดูอัตรา</a></span></div>
-          ${calc.missing.length > 0 && html`<div class="banner warn">ยังไม่มีอัตราแลกเปลี่ยนของ ${calc.missing.join(', ')} — แจ้งแผนกต้นทุนให้ตั้งที่หน้า "อัตราแลกเปลี่ยน"</div>`}
-          <div class="table-wrap bordered"><table class="t compact">
-            <thead><tr><th scope="col">รายการ</th><th scope="col" class="amt">ราคาสินค้า</th><th scope="col" class="amt">ค่าขนส่งเฉลี่ย</th>
-              <th scope="col" class="amt">อากร</th><th scope="col" class="amt">ต้นทุนรวม</th><th scope="col" class="amt">ต่อหน่วย</th></tr></thead>
-            <tbody>${calc.rows.map((x, i) => html`<tr key=${x.line_no}>
-              <td class="small strong">${items[lineIdx[x.line_no]].model || '—'}</td>
-              ${f.lines[i].confirm === 'ขอไม่ได้' ? html`<td colspan="5" class="muted small">โรงงานไม่สามารถเสนอราคาได้</td>`
-                : html`<td class="amt small">${money(x.fob, 0)}</td><td class="amt small">${money(x.ship, 0)}</td><td class="amt small">${money(x.duty, 0)}</td>
-                  <td class="amt strong">${money(x.landed, 0)}</td><td class="amt strong"><span class="ok-text">${money(x.unit, 0)}</span></td>`}
-            </tr>`)}
-            <tr class="total"><td>รวม</td><td colspan="3" class="muted small">ค่าขนส่งรวม ${money(calc.shipTotal, 0)} บาท</td>
-              <td class="amt strong">${money(calc.total, 0)}</td><td></td></tr></tbody></table></div>
-          ${showCost && html`<p class="muted xsmall">ต้นทุนต่อหน่วยที่ใช้คิดราคาขายคือค่าที่บันทึกไว้ตอนหัวหน้าต่างประเทศอนุมัติ${c.inter_reviewed_at ? ` (${fmtDT(c.inter_reviewed_at)})` : ''} ตารางนี้คิดด้วยอัตราแลกเปลี่ยนปัจจุบัน จึงอาจต่างเล็กน้อย</p>`}
-        </section>
-
         ${showCost && (role === 'cost' || c.price_state === 'approved') && html`<section class="card">
-          <h2>4 · ราคาขาย</h2>
-          <p class="muted small">ใส่ % บวกเพิ่มจากต้นทุน (ระบบปัดราคาขึ้นเป็นบาทเต็ม) หรือพิมพ์ราคาขายเองก็ได้</p>
+          <h2>3 · ราคาขาย</h2>
+          <p class="muted small">แผนกต้นทุนใส่ราคาขายต่อหน่วย (บาท) และระยะส่งของที่จะแจ้งฝ่ายขาย</p>
           <div class="table-wrap bordered"><table class="t compact">
-            <thead><tr><th scope="col">รายการ</th><th scope="col">จำนวน</th><th scope="col" class="amt">ต้นทุน/หน่วย</th>
-              <th scope="col">บวกเพิ่ม %</th><th scope="col">ราคาขาย/หน่วย</th><th scope="col" class="amt">รวม</th></tr></thead>
+            <thead><tr><th scope="col">รายการ</th><th scope="col">จำนวน</th><th scope="col" class="amt">NET FC</th>
+              <th scope="col">ราคาขาย/หน่วย</th><th scope="col">ระยะส่งของ</th><th scope="col" class="amt">รวม</th></tr></thead>
             <tbody>${cf.lines.map((l, i) => html`<tr key=${l.line_no} class=${l.confirm === 'ขอไม่ได้' ? 'dim' : ''}>
               <td class="small strong">${items[lineIdx[l.line_no]].model || '—'}</td>
               <td class="small">${money(l.qty, 0)}</td>
               ${l.confirm === 'ขอไม่ได้' ? html`<td colspan="4" class="muted small">โรงงานไม่สามารถเสนอราคาได้ (แจ้งฝ่ายขายอัตโนมัติ)</td>` : html`
-                <td class="amt small">${money(l.unit, 2)}</td>
-                <td>${canEditCost ? In(l.margin, v => setCostLine(i, 'margin', v), { 'aria-label': 'บวกเพิ่ม %', inputmode: 'decimal', class: 'in sm amt pct' }) : html`<span class="small">${l.margin || '—'}</span>`}</td>
+                <td class="amt small nowrap">${l.net_fc === null || l.net_fc === undefined ? '—' : money(l.net_fc) + ' ' + (l.currency || '')}</td>
                 <td>${canEditCost ? In(l.sell, v => setCostLine(i, 'sell', v), { 'aria-label': 'ราคาขายต่อหน่วย', inputmode: 'decimal', class: 'in sm amt price-in' + (!(num(l.sell) > 0) ? ' need' : '') }) : html`<span class="strong">${money(num(l.sell), 0)}</span>`}</td>
+                <td>${canEditCost ? In(l.lead, v => setCostLine(i, 'lead', v), { 'aria-label': 'ระยะส่งของ', placeholder: 'เช่น 60-75 วัน', style: 'min-width:120px' }) : html`<span class="small">${l.lead || '—'}</span>`}</td>
                 <td class="amt strong">${money((num(l.sell) || 0) * (num(l.qty) || 0), 0)}</td>`}
             </tr>`)}
-            <tr class="total"><td colspan="2">รวม</td><td class="amt small">${money(costTotal, 0)}</td>
-              <td class="small">${costTotal ? 'เฉลี่ย ' + money((sellTotal / costTotal - 1) * 100, 1) + '%' : ''}</td><td></td>
+            <tr class="total"><td colspan="5">รวม</td>
               <td class="amt strong">${money(sellTotal, 0)}</td></tr></tbody></table></div>
           <label class="block-label"><span class="lb">หมายเหตุถึงฝ่ายขาย (แสดงในรายการสินค้า เช่น ราคายืนถึงวันที่)</span>
             <input class="in" disabled=${!canEditCost} value=${cf.note} onInput=${e => setCf(Object.assign({}, cf, { note: e.target.value }))} /></label>
@@ -621,8 +593,7 @@ function JobPage({ jobNo, ctx }) {
           <p class="muted xsmall">บันทึกร่างแล้วสถานะจะเปลี่ยนเป็น "รอราคาโรงงาน" หรือ "รอ Freight" ตามข้อมูลที่ใส่ เซลส์เห็นความคืบหน้าได้ทันที</p></section>`}
 
         ${canReviewInter && html`<${ReviewCard} title="ตรวจราคาโรงงาน" busy=${busy} note=${note} setNote=${setNote}
-          flags=${[...f.lines.filter(l => l.confirm === 'ขอไม่ได้').map(l => `${items[lineIdx[l.line_no]].model}: Supplier ขอไม่ได้ (เซลส์จะได้รับแจ้ง)`),
-            ...(calc.missing.length ? ['ยังไม่มีอัตราแลกเปลี่ยน ' + calc.missing.join(', ')] : [])]}
+          flags=${f.lines.filter(l => l.confirm === 'ขอไม่ได้').map(l => `${items[lineIdx[l.line_no]].model}: Supplier ขอไม่ได้ (เซลส์จะได้รับแจ้ง)`)}
           meta=${`ส่งโดย ${nameOf(c.inter_submitted_by)} · ${fmtDT(c.inter_submitted_at)}`}
           approveLabel="อนุมัติ → ส่งแผนกต้นทุน" onApprove=${() => review(api.interReview, true)} onReturn=${() => review(api.interReview, false)} />`}
 
@@ -632,7 +603,7 @@ function JobPage({ jobNo, ctx }) {
           <button class="btn block" disabled=${busy || !dirty} onClick=${() => saveCost(false)}>${dirty ? 'บันทึกร่าง' : 'บันทึกแล้ว'}</button></section>`}
 
         ${canReviewCost && html`<${ReviewCard} title="อนุมัติราคาขาย" busy=${busy} note=${note} setNote=${setNote}
-          flags=${cf.lines.filter(l => l.confirm !== 'ขอไม่ได้' && num(l.margin) !== null && num(l.margin) < 10).map(l => `${items[lineIdx[l.line_no]].model}: บวกเพิ่มเพียง ${l.margin}%`)}
+          flags=${[]}
           meta=${`ส่งโดย ${nameOf(c.price_submitted_by)} · ${fmtDT(c.price_submitted_at)} · รวม ${money(sellTotal, 0)} บาท`}
           approveLabel="อนุมัติ → แจ้งฝ่ายขาย" onApprove=${() => review(api.costReview, true)} onReturn=${() => review(api.costReview, false)} />`}
 

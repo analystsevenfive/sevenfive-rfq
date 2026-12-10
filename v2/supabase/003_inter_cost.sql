@@ -88,13 +88,15 @@ create table if not exists rfq.job_item_costing (
   duty_pct     numeric,
   form_pct     numeric,          -- อากรตามสิทธิ์ Form (FTA) ถ้ามี ใช้แทน duty_pct
   remark       text,
-  landed_unit  numeric,          -- ต้นทุนถึงคลังต่อหน่วย (บาท) บันทึกตอนหัวหน้าต่างประเทศอนุมัติ
-  margin_pct   numeric,
-  selling_unit numeric,          -- ราคาขายต่อหน่วยที่ต้นทุนเสนอ
+  landed_unit  numeric,          -- สำรองไว้ (สูตรต้นทุนรอสรุปกับแผนกต้นทุน)
+  margin_pct   numeric,          -- สำรองไว้
+  selling_unit numeric,          -- ราคาขายต่อหน่วยที่ต้นทุนใส่
+  lead_time    text,             -- ระยะส่งของที่แจ้งฝ่ายขาย (ต้นทุนใส่)
   updated_at   timestamptz not null default now(),
   primary key (job_no, line_no),
   foreign key (job_no, line_no) references rfq.job_items(job_no, line_no) on delete cascade
 );
+alter table rfq.job_item_costing add column if not exists lead_time text;
 
 -- อัตราแลกเปลี่ยน (บาทต่อ 1 หน่วยเงิน) — แผนกต้นทุนเป็นผู้ดูแล
 create table if not exists rfq.fx_rates (
@@ -169,7 +171,7 @@ left join lateral (
 where j.doc_type = 'SQ';
 
 -- -----------------------------------------------------------------------------
--- 5) ต้นทุนถึงคลัง (สูตรเดียวกับหน้าเว็บ desk/calc.js)
+-- 5) ต้นทุนถึงคลัง — ร่างเท่านั้น ยังไม่ถูกเรียกใช้ใน flow (รอสูตรจริงจากแผนกต้นทุน)
 --   ราคาสินค้า(บาท) = NET FC × จำนวน × อัตรา
 --   ค่าขนส่งรวม     = Inland + Freight + Other (แปลงเป็นบาท) + Local + ค่าลัง
 --   เฉลี่ยค่าขนส่งตามสัดส่วนมูลค่าสินค้า, อากร = (สินค้า + ค่าขนส่งเฉลี่ย) × (Form% ถ้ามี ไม่งั้น Duty%)
@@ -395,10 +397,6 @@ begin
       union all
       select 'ยังไม่ได้ใส่ค่า Freight (ถ้าไม่มีค่าใช้จ่ายให้ใส่ 0)'
         from job_costing where job_no = v_job and freight is null
-      union all
-      select 'ยังไม่ได้ตั้งอัตราแลกเปลี่ยน: ' || string_agg(distinct m, ', ')
-        from costing_lines(v_job), unnest(string_to_array(missing_rate, ', ')) m
-      having count(*) > 0
     ) x;
     if v_bad is not null then raise exception 'ยังส่งหัวหน้าไม่ได้: %', v_bad; end if;
 
@@ -426,9 +424,6 @@ begin
   end if;
 
   if p_approve then
-    -- บันทึกต้นทุนถึงคลังต่อหน่วย ณ เวลาอนุมัติ (อัตราแลกเปลี่ยนเปลี่ยนภายหลังไม่กระทบ)
-    update job_item_costing ic set landed_unit = l.landed_unit, updated_at = now()
-      from costing_lines(v_job) l where ic.job_no = v_job and ic.line_no = l.line_no;
     update job_costing set inter_state = 'approved', inter_reviewed_at = now(), inter_reviewed_by = current_email(),
                            inter_review_note = nullif(btrim(coalesce(p_note,'')), ''), price_state = 'pending'
      where job_no = v_job;
@@ -461,7 +456,7 @@ begin
   on conflict (cur) do update set rate_thb = excluded.rate_thb, updated_at = now(), updated_by = current_email();
 end $$;
 
--- p = {costNote, items:[{lineNo, marginPct, sellingUnit}]}
+-- p = {costNote, items:[{lineNo, sellingUnit, leadTime}]}
 create or replace function rfq.cost_save(p_job_no text, p jsonb, p_submit boolean)
 returns text language plpgsql security definer set search_path = rfq as $$
 declare v_job text := upper(btrim(coalesce(p_job_no,''))); c job_costing; it jsonb; v_bad text;
@@ -474,8 +469,8 @@ begin
   update job_costing set cost_note = p->>'costNote', updated_at = now(), updated_by = current_email()
    where job_no = v_job;
   for it in select * from jsonb_array_elements(coalesce(p->'items','[]')) loop
-    update job_item_costing set margin_pct = to_num(it->>'marginPct'),
-                                selling_unit = to_num(it->>'sellingUnit'), updated_at = now()
+    update job_item_costing set selling_unit = to_num(it->>'sellingUnit'),
+                                lead_time = nullif(btrim(coalesce(it->>'leadTime','')), ''), updated_at = now()
      where job_no = v_job and line_no = (it->>'lineNo')::int;
   end loop;
 
@@ -504,9 +499,7 @@ begin
     -- ส่งราคาขายให้ฝ่ายขาย: ลงรายการสินค้า แล้วให้ bridge เขียนลงชีตเดิม
     update job_items it set
       selling_price  = case when ic.confirm = 'ขอไม่ได้' then null else ic.selling_unit end,
-      lead_time      = case when ic.confirm = 'ขอไม่ได้' then null
-                            when coalesce(ic.prod_days,0) + coalesce(c.ship_days,0) > 0
-                            then 'ประมาณ ' || (coalesce(ic.prod_days,0) + coalesce(c.ship_days,0)) || ' วัน' end,
+      lead_time      = case when ic.confirm = 'ขอไม่ได้' then null else ic.lead_time end,
       pricing_remark = case when ic.confirm = 'ขอไม่ได้' then 'โรงงานไม่สามารถเสนอราคาได้'
                             else nullif(btrim(coalesce(c.cost_note,'')), '') end,
       price_date     = (now() at time zone 'Asia/Bangkok')::date,
