@@ -77,8 +77,14 @@ function roleOf(me, adminMode) {
 const isBoss = me => me.is_manager || me.is_admin;
 
 // ขั้นของงานจากมุมแผนกต่างประเทศ/ต้นทุน
+const RP_DONE = ['ปิดงาน', 'ซ่อมเสร็จ', 'ยกเลิก'];
 function phaseOf(r) {
   if (r.status === 'ยกเลิก') return 'cancel';
+  if (r.doc_type === 'RP') {
+    if (r.answered) return 'answered';
+    if (RP_DONE.includes(r.status)) return 'done';
+    return r.assignee_email ? 'asking' : 'free';
+  }
   if (!r.inter_state) return api.DONE_STATUSES.includes(r.status) ? 'done' : 'free';
   if (r.inter_state === 'working') return 'working';
   if (r.inter_state === 'returned') return 'returned';
@@ -92,9 +98,11 @@ const PHASE = {
   free: ['ยังไม่มีคนรับ', 'ph-free'], working: ['กำลังทำราคา', 'ph-work'], returned: ['ถูกตีกลับ', 'ph-back'],
   review: ['รอหัวหน้าต่างประเทศ', 'ph-review'], pricing: ['รอคำนวณราคาขาย', 'ph-cost'],
   priceReturned: ['ราคาขายถูกตีกลับ', 'ph-back'], priceReview: ['รออนุมัติราคาขาย', 'ph-review'],
-  done: ['ส่งราคาให้ขายแล้ว', 'ph-done'], cancel: ['ยกเลิก', 'ph-cancel']
+  done: ['ส่งราคาให้ขายแล้ว', 'ph-done'], cancel: ['ยกเลิก', 'ph-cancel'],
+  asking: ['รอคำตอบโรงงาน', 'ph-work'], answered: ['ตอบช่างแล้ว', 'ph-done']
 };
 const PhaseChip = ({ phase }) => html`<span class=${'chip ' + PHASE[phase][1]}>${PHASE[phase][0]}</span>`;
+const DocTag = ({ type }) => type && type !== 'SQ' ? html`<span class=${'tag doc-' + type}>${api.DOC_LABEL[type]}</span>` : '';
 
 /* ===================================================================== app */
 function App() {
@@ -159,7 +167,8 @@ function App() {
 
   return html`
     <${TopBar} ctx=${ctx} view=${route.view} rows=${rows} switchMode=${me.is_admin && !isInter(me.dept) && me.dept !== 'COST' ? switchMode : null} />
-    ${route.view === 'job' ? html`<${JobPage} key=${route.jobNo + role} jobNo=${route.jobNo} ctx=${ctx} />`
+    ${route.view === 'job' && /^RP-/i.test(route.jobNo) ? html`<${RepairPage} key=${route.jobNo} jobNo=${route.jobNo} ctx=${ctx} />`
+      : route.view === 'job' ? html`<${JobPage} key=${route.jobNo + role} jobNo=${route.jobNo} ctx=${ctx} />`
       : route.view === 'approve' ? html`<${Queue} ctx=${ctx} rows=${rows} loadedAt=${loadedAt} approveOnly=${true} />`
       : route.view === 'rates' ? html`<${Rates} ctx=${ctx} />`
       : html`<${Queue} ctx=${ctx} rows=${rows} loadedAt=${loadedAt} />`}
@@ -245,14 +254,15 @@ function Queue({ ctx, rows, loadedAt, approveOnly }) {
     const phase = phaseOf(r);
     const age = daysSince(r.request_date || r.created_at);
     return Object.assign({}, r, { phase, age, mine: r.assignee_email === me.email,
-      late: ['free', 'working', 'returned'].includes(phase) && age > api.LATE_DAYS,
-      hay: [r.job_no, r.customer_name, r.project_name, r.brands, r.sales_person, nameOf(r.assignee_email)].join(' ').toLowerCase() });
+      late: ['free', 'working', 'returned', 'asking'].includes(phase) && age > api.LATE_DAYS,
+      hay: [r.job_no, r.customer_name, r.project_name, r.brands, r.sales_person, r.created_by, r.machine_brand, r.machine_model,
+        nameOf(r.assignee_email)].join(' ').toLowerCase() });
   }), [rows, me, nameOf]);
 
   const defs = role === 'inter' ? [
-    { key: 'todo', label: 'งานที่ต้องทำ', sub: 'ยังไม่ส่งแผนกต้นทุน', dot: '#7A5232', f: r => ['free', 'working', 'returned', 'review'].includes(r.phase) },
+    { key: 'todo', label: 'งานที่ต้องทำ', sub: 'ยังไม่ส่งต้นทุน / ยังไม่ตอบช่าง', dot: '#7A5232', f: r => ['free', 'working', 'returned', 'review', 'asking'].includes(r.phase) },
     { key: 'free', label: 'ยังไม่มีคนรับ', sub: 'กดรับงานได้เลย', dot: '#9C948B', f: r => r.phase === 'free' },
-    { key: 'mine', label: 'งานของฉัน', sub: 'ที่ฉันรับผิดชอบ', dot: '#3B82C4', f: r => r.mine && ['working', 'returned', 'review'].includes(r.phase) },
+    { key: 'mine', label: 'งานของฉัน', sub: 'ที่ฉันรับผิดชอบ', dot: '#3B82C4', f: r => r.mine && ['working', 'returned', 'review', 'asking'].includes(r.phase) },
     { key: 'returned', label: 'ถูกตีกลับ', sub: 'หัวหน้าให้แก้ไข', dot: '#B42318', f: r => r.phase === 'returned' },
     { key: 'late', label: `ค้างเกิน ${api.LATE_DAYS} วัน`, sub: 'ต้องเร่ง', dot: '#B42318', f: r => r.late }
   ] : [
@@ -293,7 +303,7 @@ function Queue({ ctx, rows, loadedAt, approveOnly }) {
     <section class="card">
       <div class="toolbar">
         <label class="search"><${Icon} n="search" s=${16} />
-          <input type="search" placeholder="ค้นหาเลขที่งาน ลูกค้า แบรนด์ เซลส์ หรือผู้รับผิดชอบ" value=${q}
+          <input type="search" placeholder="ค้นหาเลขที่งาน ลูกค้า แบรนด์/เครื่อง ผู้ขอ หรือผู้รับผิดชอบ" value=${q}
             onInput=${e => { setQ(e.target.value); setLimit(100); }} aria-label="ค้นหา" /></label>
         ${!approveOnly && html`<button class=${'btn sm' + (filter === 'all' ? ' on' : '')} onClick=${() => setFilter(filter === 'all' ? 'todo' : 'all')}>
           ${filter === 'all' ? 'เฉพาะงานที่ต้องทำ' : 'แสดงทุกงาน'}</button>`}
@@ -303,7 +313,7 @@ function Queue({ ctx, rows, loadedAt, approveOnly }) {
         <table class="t board">
           <thead><tr>
             <th scope="col" style="width:13%">เลขที่ / วันที่</th>
-            <th scope="col" style="width:29%">ลูกค้า · เซลส์</th>
+            <th scope="col" style="width:29%">ลูกค้า · ผู้ขอ</th>
             <th scope="col" style="width:14%">แบรนด์</th>
             <th scope="col" style="width:7%">รายการ</th>
             <th scope="col" style="width:15%">ขั้นตอน</th>
@@ -315,15 +325,16 @@ function Queue({ ctx, rows, loadedAt, approveOnly }) {
             ${rows && !list.length && html`<tr><td colspan="7" class="empty">${approveOnly ? 'ไม่มีงานรออนุมัติ' : 'ไม่พบงานตามเงื่อนไข'}</td></tr>`}
             ${list.slice(0, limit).map(r => html`<tr key=${r.job_no} class="row" tabindex="0"
                 onClick=${() => go('job/' + r.job_no)} onKeyDown=${e => e.key === 'Enter' && e.target === e.currentTarget && go('job/' + r.job_no)}>
-              <td><div class="strong">${r.job_no}</div><div class="muted small">${fmtDate(r.request_date)}</div></td>
-              <td><div>${r.customer_name || '—'}</div><div class="muted small">${[r.project_name, r.sales_person].filter(Boolean).join(' · ') || '—'}</div></td>
-              <td>${(r.brands || '').split(', ').filter(Boolean).slice(0, 2).map(b => html`<span key=${b} class="tag">${b}</span>`)}</td>
-              <td class="small">${r.item_count}</td>
+              <td><div class="strong">${r.job_no}</div><div class="muted small">${fmtDate(r.request_date)} <${DocTag} type=${r.doc_type} /></div></td>
+              <td><div>${r.customer_name || '—'}</div><div class="muted small">${[r.project_name, r.dept === 'TECH' ? 'ช่าง ' + (r.created_by || '—') : r.sales_person].filter(Boolean).join(' · ') || '—'}</div></td>
+              <td>${(r.machine_brand || r.machine_model) && html`<div class="small strong">${[r.machine_brand, r.machine_model].filter(Boolean).join(' ')}</div>`}
+                ${(r.brands || '').split(', ').filter(b => b && b !== r.machine_brand).slice(0, 2).map(b => html`<span key=${b} class="tag">${b}</span>`)}</td>
+              <td class="small">${r.doc_type === 'RP' ? '—' : r.item_count}</td>
               <td><${PhaseChip} phase=${r.phase} /><div class="muted xsmall">${r.status}</div></td>
               <td>${r.phase === 'free' && role === 'inter'
                 ? html`<button class="btn sm outline" disabled=${busy === r.job_no} onClick=${e => doTake(e, r)}>รับงานนี้</button>`
                 : html`<span class="small">${r.assignee_email ? nameOf(r.assignee_email) : '—'}</span>${r.team && html`<div class="muted xsmall">${api.DEPT_LABEL[r.team]}</div>`}`}</td>
-              <td class=${r.late ? 'late-text' : ''}>${['done', 'cancel'].includes(r.phase) ? '—' : r.age + ' วัน'}</td>
+              <td class=${r.late ? 'late-text' : ''}>${['done', 'cancel', 'answered'].includes(r.phase) ? '—' : r.age + ' วัน'}</td>
             </tr>`)}
           </tbody>
         </table>
@@ -474,12 +485,12 @@ function JobPage({ jobNo, ctx }) {
         <a class="link-btn" href="#/"><${Icon} n="back" s=${14} /> กลับไปคิวงาน</a>
         <div class="row-gap"><h1>${job.job_no}</h1><${PhaseChip} phase=${phaseOf(Object.assign({ status: job.status }, c || {}))} />
           <span class="muted small">${job.status}</span></div>
-        <p class="muted">${job.customer_name || '—'} · เซลส์ ${job.sales_person || '—'} · เปิดงาน ${fmtDate(job.request_date)}
+        <p class="muted">${job.customer_name || '—'} · ${job.dept === 'TECH' ? 'ช่าง ' + (job.created_by || '—') : 'เซลส์ ' + (job.sales_person || '—')} · เปิดงาน ${fmtDate(job.request_date)}
           ${c && html` · ผู้รับผิดชอบ <b>${nameOf(c.assignee_email)}</b> (${api.DEPT_LABEL[c.team]})`}</p>
       </div>
     </div>
 
-    ${job.status === 'ยกเลิก' ? html`<div class="banner danger">ฝ่ายขายยกเลิกงานนี้แล้ว</div>`
+    ${job.status === 'ยกเลิก' ? html`<div class="banner danger">${job.dept === 'TECH' ? 'แผนกช่าง' : 'ฝ่ายขาย'}ยกเลิกงานนี้แล้ว</div>`
       : html`<ol class="steps wide-steps">${DESK_STEPS.map((s, i) => html`<li key=${s} class=${i < step ? 'done' : i === step ? 'current' : ''}><i></i><span>${s}</span></li>`)}</ol>`}
     ${c && c.inter_state === 'returned' && html`<div class="banner danger"><b>หัวหน้าตีกลับ:</b> ${c.inter_review_note} <span class="muted small">· ${nameOf(c.inter_reviewed_by)} ${fmtDT(c.inter_reviewed_at)}</span></div>`}
     ${c && c.price_state === 'returned' && role === 'cost' && html`<div class="banner danger"><b>หัวหน้าต้นทุนตีกลับ:</b> ${c.price_review_note} <span class="muted small">· ${fmtDT(c.price_reviewed_at)}</span></div>`}
@@ -611,7 +622,8 @@ function JobPage({ jobNo, ctx }) {
           users=${users.filter(u => isInter(u.dept))} current=${c.assignee_email} busy=${busy}
           onAssign=${email => run(() => api.assign(jobNo, email), 'โอนงานแล้ว')} />`}
 
-        <section class="card pad"><h2>คำขอจากเซลส์</h2>
+        <section class="card pad"><h2>${job.dept === 'TECH' ? 'คำขอจากแผนกช่าง' : 'คำขอจากเซลส์'}</h2>
+          ${job.dept === 'TECH' && html`<${MachineCard} job=${job} />`}
           <dl class="facts one">
             <div><dt>ลูกค้า</dt><dd>${job.customer_name || '—'} ${job.customer_code ? '· ' + job.customer_code : ''}</dd></div>
             <div><dt>โครงการ</dt><dd>${job.project_name || '—'}</dd></div>
@@ -626,7 +638,98 @@ function JobPage({ jobNo, ctx }) {
             : html`<span key=${a.id} class="file">${a.file_name}</span>`)}</div>`}
         </section>
 
-        <${Chat} jobNo=${jobNo} me=${me} />
+        <${Chat} jobNo=${jobNo} me=${me} who=${job.dept === 'TECH' ? 'แผนกช่าง' : 'ฝ่ายขาย'} />
+        <${History} jobNo=${jobNo} stamp=${job.updated_at} />
+      </aside>
+    </div>
+  </main>`;
+}
+
+/* ============================================================ งานซ่อม (RP) */
+// ข้อมูลเครื่องและอาการจากช่าง
+function MachineCard({ job, wide }) {
+  return html`<dl class=${'facts' + (wide ? '' : ' one')}>
+      <div><dt>เครื่อง</dt><dd>${[job.machine_brand, job.machine_model].filter(Boolean).join(' ') || '—'}</dd></div>
+      <div><dt>Serial No.</dt><dd>${job.serial_no || '—'}</dd></div>
+      <div><dt>ประกัน</dt><dd>${job.warranty || '—'}${job.purchase_date ? ' · ซื้อ ' + fmtDate(job.purchase_date) : ''}</dd></div>
+      ${job.error_code && html`<div><dt>Error Code</dt><dd>${job.error_code}</dd></div>`}
+      ${job.symptom && html`<div><dt>อาการ</dt><dd>${job.symptom}</dd></div>`}
+      ${job.cause && html`<div><dt>${job.doc_type === 'RP' ? 'ข้อเสนอแนะช่าง' : 'สาเหตุ'}</dt><dd>${job.cause}</dd></div>`}
+      ${job.tech_reason && html`<div><dt>เหตุผลขอราคา</dt><dd>${job.tech_reason}</dd></div>`}
+      ${job.linked_job && html`<div><dt>งานซ่อม</dt><dd><a href=${'#/job/' + job.linked_job}>${job.linked_job}</a></dd></div>`}
+    </dl>`;
+}
+
+function RepairPage({ jobNo, ctx }) {
+  const { me, role, users, nameOf, refresh } = ctx;
+  const [job, setJob] = useState(null);
+  const [err, setErr] = useState('');
+  const [text, setText] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try { const j = await api.loadJob(jobNo); setJob(j); setText(j.factory_answer || ''); setEditing(!j.factory_answer); }
+    catch (e) { setErr(e.message); }
+  }, [jobNo]);
+  useEffect(() => { load(); }, [load]);
+  if (err) return html`<main class="page"><a class="btn sm" href="#/"><${Icon} n="back" s=${16} /> กลับไปคิวงาน</a><p class="danger-text">${err}</p></main>`;
+  if (!job) return html`<main class="page"><div class="spinner" aria-label="กำลังโหลด"></div></main>`;
+
+  const c = job.costing;
+  const closed = ['ปิดงาน', 'ยกเลิก'].includes(job.status);
+  const canTake = role === 'inter' && !c && !RP_DONE.includes(job.status);
+  const canAnswer = role === 'inter' && c && !closed && (c.assignee_email === me.email || isBoss(me));
+  async function run(fn, okMsg) {
+    setBusy(true);
+    try { await fn(); toast(okMsg); await load(); refresh(); } catch (e) { fail(e); } finally { setBusy(false); }
+  }
+  const phase = phaseOf(Object.assign({ doc_type: 'RP', status: job.status, answered: !!job.factory_answer }, c || {}));
+
+  return html`<main class="page job-page">
+    <div class="page-head"><div>
+      <a class="link-btn" href="#/"><${Icon} n="back" s=${14} /> กลับไปคิวงาน</a>
+      <div class="row-gap"><h1>${job.job_no}</h1><${PhaseChip} phase=${phase} /><span class="tag doc-RP">แจ้งซ่อม</span>
+        <span class="muted small">${job.status}</span></div>
+      <p class="muted">${job.customer_name || '—'}${job.province ? ' · ' + job.province : ''} · ผู้แจ้ง ${job.created_by || '—'} · เปิดงาน ${fmtDate(job.request_date)}
+        ${c && html` · ผู้รับผิดชอบ <b>${nameOf(c.assignee_email)}</b> (${api.DEPT_LABEL[c.team]})`}</p>
+    </div></div>
+    ${job.status === 'ยกเลิก' && html`<div class="banner danger">แผนกช่างยกเลิกงานนี้แล้ว</div>`}
+
+    <div class="job-grid">
+      <div class="job-main">
+        <section class="card pad">
+          <h2>คำถามจากช่าง</h2>
+          <p class="note big">${job.factory_question || html`<span class="muted">ไม่มีคำถามถึงโรงงาน</span>`}</p>
+          <${MachineCard} job=${job} wide />
+        </section>
+
+        <section class="card pad">
+          <div class="section-head"><h2>คำตอบจากโรงงาน</h2>
+            ${job.factory_answer && !editing && canAnswer && html`<button class="link-btn" onClick=${() => setEditing(true)}><${Icon} n="edit" s=${14} /> แก้ไข / เพิ่มเติม</button>`}</div>
+          ${job.factory_answer && !editing && html`<p class="note big">${job.factory_answer}</p>
+            <p class="muted xsmall">ตอบเมื่อ ${fmtDT(job.answered_at)} · ${nameOf(job.answered_by)}</p>`}
+          ${editing && canAnswer && html`
+            <textarea class="in" rows="6" aria-label="คำตอบจากโรงงาน" value=${text} onInput=${e => setText(e.target.value)}
+              placeholder="สรุปคำตอบจากโรงงาน เช่น สาเหตุ อะไหล่ที่ต้องเปลี่ยน (Part No.) ระยะเวลา"></textarea>
+            <div class="row-gap"><button class="btn primary" disabled=${busy || !text.trim()}
+                onClick=${() => run(() => api.answer(jobNo, text), 'ส่งคำตอบให้ช่างแล้ว')}>ส่งคำตอบให้ช่าง</button>
+              ${job.factory_answer && html`<button class="btn" onClick=${() => { setText(job.factory_answer); setEditing(false); }}>ยกเลิก</button>`}</div>
+            <p class="muted xsmall">ช่างจะได้รับแจ้งเตือน และสถานะงานซ่อมจะเป็น "ได้รับคำตอบโรงงาน" ถ้าต้องสั่งอะไหล่ ช่างจะเปิดขอราคาอะไหล่ต่อเอง</p>`}
+          ${!job.factory_answer && !canAnswer && html`<p class="muted small">${c ? 'รอ ' + nameOf(c.assignee_email) + ' สอบถามโรงงาน' : 'ยังไม่มีคนรับงานนี้'}</p>`}
+        </section>
+      </div>
+
+      <aside class="job-side">
+        ${canTake && html`<section class="card pad"><h2>งานนี้ยังไม่มีคนรับ</h2>
+          <p class="muted small">กดรับงานแล้วสถานะจะเป็น "รอคำตอบโรงงาน" และช่างจะได้รับแจ้งเตือน</p>
+          <button class="btn primary block" disabled=${busy} onClick=${() => run(() => api.take(jobNo), 'รับงานแล้ว')}>รับงานนี้</button></section>`}
+        ${role === 'inter' && c && isBoss(me) && !job.factory_answer && html`<${Reassign}
+          users=${users.filter(u => isInter(u.dept))} current=${c.assignee_email} busy=${busy}
+          onAssign=${email => run(() => api.assign(jobNo, email), 'โอนงานแล้ว')} />`}
+        ${job.attachments.length > 0 && html`<section class="card pad"><h2>ไฟล์จากช่าง</h2><div class="files">${job.attachments.map(a => isHttp(a.file_url)
+          ? html`<a key=${a.id} class="file" href=${a.file_url} target="_blank" rel="noopener"><${Icon} n="file" s=${16} />${a.file_name}</a>`
+          : html`<span key=${a.id} class="file">${a.file_name}</span>`)}</div></section>`}
+        <${Chat} jobNo=${jobNo} me=${me} who="แผนกช่าง" />
         <${History} jobNo=${jobNo} stamp=${job.updated_at} />
       </aside>
     </div>
@@ -660,7 +763,7 @@ function Reassign({ users, current, busy, onAssign }) {
       <button class="btn" disabled=${busy || !to} onClick=${() => onAssign(to)}>โอน</button></div></section>`;
 }
 
-function Chat({ jobNo, me }) {
+function Chat({ jobNo, me, who }) {
   const [list, setList] = useState([]);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -674,7 +777,7 @@ function Chat({ jobNo, me }) {
     setBusy(true);
     try { await api.addComment(jobNo, msg.trim()); setMsg(''); await load(); } catch (e2) { fail(e2); } finally { setBusy(false); }
   }
-  return html`<section class="card pad"><h2>แชทกับฝ่ายขาย</h2>
+  return html`<section class="card pad"><h2>แชทกับ${who || 'ฝ่ายขาย'}</h2>
     <div class="chat" ref=${box}>
       ${!list.length && html`<p class="muted small">ยังไม่มีข้อความ</p>`}
       ${list.map(c => {

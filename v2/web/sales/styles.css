@@ -225,3 +225,14 @@ textarea.in { height: auto; padding: 10px; resize: vertical; }
 .bell-item.unread b::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 99px; background: #C2410C; margin-right: 6px; vertical-align: middle; }
 
 .bell-panel .pad { padding: 12px 14px; margin: 0; }
+
+/* ---------- แผนกช่าง (/tech/) */
+.tag.type-QT { background: #E4EEF9; color: #1D4F86; }
+.tag.type-RP { background: #FDEBD3; color: #8A4B08; }
+.issue { display: grid; gap: 10px; }
+.issue h3 { margin: 0 0 4px; }
+.answer { border: 1px dashed #E0B97A; background: #FFF8EC; border-radius: 10px; padding: 10px 12px; }
+.answer.done { border: 1px solid #B9D9C3; background: #F1F8F3; }
+.answer p { margin: 0 0 4px; white-space: pre-line; }
+.linked { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.linked li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

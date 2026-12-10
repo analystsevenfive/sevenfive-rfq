@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ระบบขอราคา / แจ้งซ่อม · แผนกช่าง</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="../sales/styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="../config.js"></script>
+  <!-- ใช้หน้าเดียวกับแผนกขาย ในโหมดแผนกช่าง (งาน QT ขอราคาอะไหล่ + RP แจ้งซ่อม) -->
+  <script>window.APP_MODE = 'tech';</script>
+  <script type="module" src="../sales/app.js"></script>
+</head>
+<body>
+  <div id="app"><div class="gate"><div class="spinner" aria-label="กำลังโหลด"></div></div></div>
+  <noscript>กรุณาเปิดใช้ JavaScript</noscript>
+</body>
+</html>

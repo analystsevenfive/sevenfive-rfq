@@ -2,6 +2,11 @@
  * ชั้นข้อมูลของหน้าแผนกขาย — คุยกับ Supabase (schema rfq) และ Apps Script bridge
  ******************************************************************************/
 const CFG = window.APP_CONFIG;
+// หน้าเดียวกันใช้ได้สองแผนก: /sales/ (ขาย, งาน SQ) และ /tech/ (ช่าง, งาน QT + RP)
+export const MODE = window.APP_MODE === 'tech' ? 'tech' : 'sales';
+export const IS_TECH = MODE === 'tech';
+export const DEPT_NAME = IS_TECH ? 'แผนกช่าง' : 'แผนกขาย';
+export const ALLOWED_DEPTS = IS_TECH ? ['TECH', 'ADMIN'] : ['SALES', 'ADMIN'];
 
 export const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_PUBLISHABLE_KEY, {
   db: { schema: CFG.SUPABASE_SCHEMA || 'rfq' },
@@ -27,14 +32,25 @@ const STATUS_ALIASES = {
   completed: 'closed', complete: 'closed', done: 'closed', closed: 'closed', 'เสร็จสิ้น': 'closed', 'เสร็จแล้ว': 'closed',
   cancel: 'cancel', cancelled: 'cancel', canceled: 'cancel'
 };
-export function stageOf(status) {
+// งานซ่อม (RP) ใช้ชุดสถานะของแอปเดิมของช่าง จัดเป็น 5 ขั้นด้วย key เดียวกัน (สีชิปเดียวกัน)
+export const RP_STATUSES = ['เปิดงาน', 'รอวิเคราะห์สาเหตุ', 'รอคำตอบโรงงาน', 'ได้รับคำตอบโรงงาน', 'รอสั่งอะไหล่',
+  'รออะไหล่เข้า', 'รอซ่อม', 'ซ่อมเสร็จ', 'ปิดงาน', 'ยกเลิก'];
+export const RP_STAGES = [
+  { key: 'prep',   label: 'แจ้งซ่อม',     statuses: ['เปิดงาน', 'รอวิเคราะห์สาเหตุ'] },
+  { key: 'wait',   label: 'รอโรงงาน',     statuses: ['รอคำตอบโรงงาน', 'รอต่างประเทศ'] },
+  { key: 'priced', label: 'ได้คำตอบ',      statuses: ['ได้รับคำตอบโรงงาน', 'ตอบกลับแล้ว'] },
+  { key: 'won',    label: 'อะไหล่ / ซ่อม', statuses: ['รอสั่งอะไหล่', 'รออะไหล่เข้า', 'รอซ่อม', 'ซ่อมเสร็จ'] },
+  { key: 'closed', label: 'ปิดงาน',       statuses: ['ปิดงาน'] }
+];
+export const stagesFor = docType => docType === 'RP' ? RP_STAGES : STAGES;
+export function stageOf(status, docType) {
   const raw = String(status || '').trim();
   if (raw === 'ยกเลิก') return 'cancel';
-  const s = STAGES.find(x => x.statuses.includes(raw));
+  const s = stagesFor(docType).find(x => x.statuses.includes(raw));
   if (s) return s.key;
   return STATUS_ALIASES[raw.toLowerCase()] || 'prep';
 }
-export const EDITABLE_STATUSES = ['เตรียมส่ง RFQ', 'เปิดงาน', 'รอดำเนินการ'];
+export const EDITABLE_STATUSES = ['เตรียมส่ง RFQ', 'เปิดงาน', 'รอดำเนินการ', 'รอวิเคราะห์สาเหตุ'];
 // สถานะที่ฝ่ายขายเปลี่ยนเองได้ (ขั้นระหว่างทางเป็นของต่างประเทศ/ต้นทุน) — ตรงกับ rfq.sales_settable_statuses()
 export const SALES_SETTABLE = ['ลูกค้าตอบรับ', 'สั่งซื้อแล้ว', 'ปิดงาน', 'ยกเลิก'];
 // ปุ่มลัดของฝ่ายขาย: สถานะถัดไปที่ฝ่ายขายเป็นคนเปลี่ยน
@@ -43,6 +59,16 @@ export const NEXT_ACTION = {
   'ลูกค้าตอบรับ': { to: 'สั่งซื้อแล้ว', label: 'บันทึกว่าสั่งซื้อแล้ว' },
   'สั่งซื้อแล้ว': { to: 'ปิดงาน', label: 'ปิดงาน' }
 };
+export const NEXT_ACTION_RP = {
+  'เปิดงาน': { to: 'รอวิเคราะห์สาเหตุ', label: 'เริ่มวิเคราะห์สาเหตุ' },
+  'ได้รับคำตอบโรงงาน': { to: 'รอซ่อม', label: 'พร้อมซ่อม (ไม่ต้องสั่งอะไหล่)' },
+  'รออะไหล่เข้า': { to: 'รอซ่อม', label: 'อะไหล่เข้าแล้ว รอซ่อม' },
+  'รอซ่อม': { to: 'ซ่อมเสร็จ', label: 'ซ่อมเสร็จแล้ว' },
+  'ซ่อมเสร็จ': { to: 'ปิดงาน', label: 'ปิดงาน' }
+};
+export const nextActionFor = (docType, status) => (docType === 'RP' ? NEXT_ACTION_RP : NEXT_ACTION)[status];
+export const settableFor = (docType, isAdmin) => docType === 'RP' ? RP_STATUSES : isAdmin ? SQ_STATUSES : SALES_SETTABLE;
+export const WARRANTY = ['เครื่องหมดประกัน', 'เครื่องในประกัน', 'เครื่องในประกันซ่อม'];
 export const LATE_DAYS = 7;
 
 /* ----------------------------------------------------------------- helpers */
@@ -79,8 +105,16 @@ export async function loadMe(email) {
 /* ------------------------------------------------------------------- board */
 export async function loadBoard() {
   return must(await sb.from('v_job_board')
-    .select('job_no,request_date,status,customer_code,customer_name,project_name,sales_person,created_by,owner_email,created_at,updated_at,updated_by,item_count,priced_count,brands')
-    .eq('doc_type', 'SQ').order('job_no', { ascending: false }).limit(3000));
+    .select('job_no,doc_type,request_date,status,customer_code,customer_name,project_name,sales_person,created_by,owner_email,created_at,updated_at,updated_by,item_count,priced_count,brands' +
+      (IS_TECH ? ',machine_brand,machine_model,linked_job,answered' : ''))
+    .in('doc_type', IS_TECH ? ['QT', 'RP'] : ['SQ'])
+    // ช่างมีเลขสองชุด (QT/RP) จึงเรียงตามวันที่เปิดงานก่อน
+    .order(IS_TECH ? 'request_date' : 'job_no', { ascending: false })
+    .order('job_no', { ascending: false }).limit(3000));
+}
+// งานที่ผูกกัน: QT ที่เปิดจากงานซ่อมนี้
+export async function loadLinked(jobNo) {
+  return must(await sb.from('jobs').select('job_no,status,request_date').eq('linked_job', jobNo).order('job_no'));
 }
 
 export async function loadJob(jobNo) {
@@ -100,10 +134,10 @@ export async function loadHistory(jobNo) {
 }
 
 export async function setStatus(jobNo, status, remark) {
-  return must(await sb.rpc('set_job_status', { p_job_no: jobNo, p_status: status, p_remark: remark || '' }));
+  return must(await sb.rpc(IS_TECH ? 'set_tech_status' : 'set_job_status', { p_job_no: jobNo, p_status: status, p_remark: remark || '' }));
 }
 export async function addComment(jobNo, message) {
-  return must(await sb.rpc('add_job_comment', { p_job_no: jobNo, p_message: message, p_dept_label: 'แผนกขาย', p_file_link: '' }));
+  return must(await sb.rpc('add_job_comment', { p_job_no: jobNo, p_message: message, p_dept_label: DEPT_NAME, p_file_link: '' }));
 }
 /* ------------------------------------------------------------------ กระดิ่ง */
 export async function loadInbox() {
@@ -114,8 +148,8 @@ export async function markRead(ids) {
   return must(await sb.rpc('inbox_mark_read', { p_ids: ids || null }));
 }
 
-export async function peekNextNo() {
-  return must(await sb.rpc('peek_next_job_no', { p_prefix: 'SQ' }));
+export async function peekNextNo(prefix) {
+  return must(await sb.rpc('peek_next_job_no', { p_prefix: prefix || 'SQ' }));
 }
 
 /* -------------------------------------------------------- ลูกค้า / สินค้า */
@@ -177,7 +211,7 @@ export async function saveJob(form, onProgress) {
   const step = msg => onProgress && onProgress(msg);
   try {
     const items = [];
-    for (const it of form.items) {
+    for (const it of form.items || []) {
       let imageUrl = it.imageUrl || '';
       if (it.imageFile) {
         step('กำลังอัปโหลดรูป ' + (it.model || it.imageFile.name));
@@ -198,14 +232,23 @@ export async function saveJob(form, onProgress) {
     }
     step('กำลังบันทึก');
     const p = {
-      jobNo: form.jobNo || '', date: form.date, quoteFrom: form.quoteFrom, createdBy: form.createdBy,
+      type: form.type || 'SQ', jobNo: form.jobNo || '', date: form.date, quoteFrom: form.quoteFrom, createdBy: form.createdBy,
       salesPerson: form.salesPerson, customerCode: form.customerCode, customer: form.customer,
       projectName: form.projectName, businessType: form.businessType, shippingAddress: form.shippingAddress,
       paymentMethod: form.paymentMethod, shippingMethod: form.shippingMethod, deliveryDate: form.deliveryDate,
       sales2024: form.sales2024, sales2025: form.sales2025, sales2026: form.sales2026,
       additionalNote: form.note, items, attachments
     };
-    const { data, error } = await sb.rpc(form.jobNo ? 'update_sales_job' : 'create_sales_job', { p });
+    if (IS_TECH) Object.assign(p, {
+      machineBrand: form.machineBrand, machineModel: form.machineModel, serialNo: form.serialNo,
+      warranty: form.warranty, purchaseDate: form.purchaseDate, invoiceNo: form.invoiceNo,
+      errorCode: form.errorCode, symptom: form.symptom, cause: form.cause, techReason: form.techReason,
+      bkrmNo: form.bkrmNo, province: form.province, factoryQuestion: form.factoryQuestion,
+      linkedJob: form.linkedJob || ''
+    });
+    const fn = IS_TECH ? (form.jobNo ? 'update_tech_job' : 'create_tech_job')
+                       : (form.jobNo ? 'update_sales_job' : 'create_sales_job');
+    const { data, error } = await sb.rpc(fn, { p });
     if (error) throw new Error(error.message);
     return data;
   } catch (err) {

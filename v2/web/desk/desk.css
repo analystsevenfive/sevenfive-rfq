@@ -65,3 +65,8 @@ fieldset:disabled .in { background: #FBFAF8; color: var(--ink-2); }
   fieldset.ship-grid .span-2 { grid-column: auto; }
   .job-side { max-width: none; }
 }
+
+/* ---------- งานจากแผนกช่าง */
+.tag.doc-QT { background: #E4EEF9; color: #1D4F86; }
+.tag.doc-RP { background: #FDEBD3; color: #8A4B08; }
+.note.big { font-size: 14px; margin-bottom: 12px; }

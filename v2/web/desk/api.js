@@ -51,8 +51,13 @@ export async function loadUsers() {
 
 /* ------------------------------------------------------------------ board */
 export async function loadBoard() {
-  return must(await sb.from('v_desk_board').select('*').order('job_no', { ascending: false }).limit(3000));
+  const rows = must(await sb.from('v_desk_board').select('*')
+    .order('request_date', { ascending: false }).order('job_no', { ascending: false }).limit(3000));
+  // งานซ่อมที่ไม่มีคำถามถึงโรงงาน ช่างทำเองได้ ไม่ต้องขึ้นคิวต่างประเทศ
+  return rows.filter(r => r.doc_type !== 'RP' || r.has_question || r.assignee_email);
 }
+export const answer = (jobNo, text) => rpc('inter_answer', { p_job_no: jobNo, p_answer: text });
+export const DOC_LABEL = { SQ: 'ขาย', QT: 'ช่าง · อะไหล่', RP: 'ช่าง · ซ่อม' };
 
 export async function loadJob(jobNo) {
   const [j, costing, lines, att] = await Promise.all([

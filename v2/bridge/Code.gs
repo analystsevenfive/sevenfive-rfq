@@ -144,7 +144,7 @@ function authUser_(token) {
 }
 
 function handleUpload_(req, user) {
-  if (['SALES', 'ADMIN'].indexOf(user.dept) === -1) throw new Error('ไม่มีสิทธิ์อัปโหลดไฟล์');
+  if (['SALES', 'TECH', 'ADMIN'].indexOf(user.dept) === -1) throw new Error('ไม่มีสิทธิ์อัปโหลดไฟล์');
   const name = String(req.name || '').replace(/[\u0000-\u001F\u007F]/g, '').replace(/^.*[\\\/]/, '').trim();
   const ext = name.indexOf('.') > -1 ? name.split('.').pop().toLowerCase() : '';
   if (!name || !req.data) throw new Error('ข้อมูลไฟล์ไม่สมบูรณ์');
@@ -152,7 +152,7 @@ function handleUpload_(req, user) {
   const bytes = Utilities.base64Decode(req.data);
   if (bytes.length > UPLOAD_MAX_BYTES) throw new Error('ไฟล์ ' + name + ' มีขนาดเกิน 5 MB');
 
-  const prefix = (req.kind === 'image' ? 'SQ_ITEM_' : 'SQ_APPROVAL_') +
+  const prefix = (user.dept === 'TECH' ? 'TECH_' : '') + (req.kind === 'image' ? 'SQ_ITEM_' : 'SQ_APPROVAL_') +
     Utilities.formatDate(new Date(), TZ, 'yyyyMMdd-HHmmss') + '_';
   const blob = Utilities.newBlob(bytes, req.mimeType || 'application/octet-stream', prefix + name);
   const file = DriveApp.getFolderById(prop_('ATTACHMENT_FOLDER_ID')).createFile(blob);
