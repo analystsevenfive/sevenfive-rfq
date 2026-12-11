@@ -18,6 +18,8 @@
  *   ATTACHMENT_FOLDER_ID  ค่าเดียวกับใน รหัส.gs เดิม
  *   APPROVAL_EMAIL        analyst.sevenfive@gmail.com
  *   APP_URL               URL เว็บใหม่ (ใส่ในอีเมลแจ้งเตือน) เช่น https://sevenfive-rfq.pages.dev
+ *   TECH_DB_ID            ID ชีตเดิมของแผนกช่าง (MASTER_JOB) — ไม่ตั้ง = ไม่ sync งานช่าง
+ *   TECH_SYNC             'on' = เปิด sync งานช่าง (ตรวจหัวคอลัมน์ด้วย checkTechSheet ก่อน)
  *******************************************************************************/
 
 const TZ = 'Asia/Bangkok';
@@ -32,6 +34,14 @@ const MASTER_COLS = 22;
 const DETAIL_COLS = 17;
 const ATTACH_COLS = 10;
 const SQ_RE = /^SQ-\d{4}-\d{4}$/;
+// ชีตเดิมของแผนกช่าง (คอลัมน์ตาม technician/code.js: createQuoteJob / createServiceJob)
+const TECH = Object.freeze({
+  MASTER: 'MASTER_JOB', DETAIL: 'PRICE_REQUEST_DETAIL', SERVICE: 'SERVICE_DETAIL', STATUS: 'JOB_STATUS_LOG'
+});
+const TECH_MASTER_COLS = 36;   // A–AJ
+const TECH_DETAIL_COLS = 15;   // A–O
+const TECH_SERVICE_COLS = 20;  // A–T
+const TECH_RE = /^(QT|RP)-\d{4}-\d{4}$/;
 const UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
 const UPLOAD_EXT = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png', 'gif', 'webp'];
 
@@ -50,7 +60,8 @@ function setupDefaultProperties() {
     CUSTOMER_FILE_ID: '1tdyPm-xPqWsELgnWk-O7FGcGTgEtoxQNodHRrEkbG-w',  // EMCust
     SALES_FILE_ID: '1cL50nCszmQkYrhRIdDQw9O7a4oIMTeYupLQRXOjrxEc',     // BaseAll
     PRODUCT_FILE_ID: '1Z48qT3LXYozhlh_ZBHzn9e4x1kfX_bOLHQtaksj-ZXU',   // Main Product
-    APPROVAL_EMAIL: 'analyst.sevenfive@gmail.com'
+    APPROVAL_EMAIL: 'analyst.sevenfive@gmail.com',
+    TECH_DB_ID: '1QG4ehTH9pj4v1bYNJTI9AKW8aOOCm56y2jFNcqshKZM'   // ชีตแผนกช่าง (SPREADSHEET_ID ใน technician/code.js)
   };
   const props = PropertiesService.getScriptProperties();
   Object.keys(defaults).forEach(function (k) {
@@ -181,6 +192,7 @@ function pushTick() {
   try {
     sendPendingNotifications_();
     pushDirtyJobsToSheet_();
+    if (techOn_()) pushDirtyTechJobs_();
   } finally {
     lock.releaseLock();
   }
@@ -380,6 +392,9 @@ function pullTick() {
 
     // (ง) แถว status log / comment ใหม่ (อ่านต่อจากแถวล่าสุดที่เคยอ่าน)
     pullEvents_(ss);
+
+    // (จ) ชีตแผนกช่าง
+    if (techOn_()) pullTech_();
   } finally {
     lock.releaseLock();
   }
@@ -449,6 +464,194 @@ function resetPullPointers() {
   const props = PropertiesService.getScriptProperties();
   props.setProperty('LAST_STATUS_ROW', '1');
   props.setProperty('LAST_COMMENT_ROW', '1');
+  props.setProperty('LAST_TECH_STATUS_ROW', '1');
+}
+
+/*******************************************************************************
+ * 3.5) ชีตเดิมของแผนกช่าง (QT ขอราคาอะไหล่ / RP แจ้งซ่อม)
+ *   เว็บ → ชีต : งานที่ช่างเปิด/แก้บนเว็บ เขียนลง MASTER_JOB (+ PRICE_REQUEST_DETAIL / SERVICE_DETAIL / JOB_STATUS_LOG)
+ *   ชีต → เว็บ : งานที่เปิดจากแอปเดิม นำเข้าระบบใหม่ · สถานะที่เปลี่ยนในชีต · แถวประวัติสถานะใหม่
+ *   เลขงานบนเว็บต่อจากเลขล่าสุดที่นำเข้าเสมอ
+ *******************************************************************************/
+function techOn_() {
+  return !!prop_('TECH_DB_ID', true) && String(prop_('TECH_SYNC', true) || '').toLowerCase() === 'on';
+}
+
+/** รันเองก่อนเปิด TECH_SYNC: แสดงหัวคอลัมน์ทุกแท็บ + เลข QT/RP ล่าสุด เพื่อตรวจว่าตรงกับที่ bridge ใช้ */
+function checkTechSheet() {
+  const ss = SpreadsheetApp.openById(prop_('TECH_DB_ID'));
+  const out = ['ไฟล์: ' + ss.getName()];
+  [[TECH.MASTER, TECH_MASTER_COLS], [TECH.DETAIL, TECH_DETAIL_COLS], [TECH.SERVICE, TECH_SERVICE_COLS], [TECH.STATUS, 5]]
+    .forEach(function (x) {
+      const sh = ss.getSheetByName(x[0]);
+      if (!sh) { out.push('⚠ ไม่พบแท็บ ' + x[0]); return; }
+      const head = sh.getRange(1, 1, 1, Math.max(x[1], sh.getLastColumn())).getDisplayValues()[0];
+      out.push('\n[' + x[0] + '] ' + (sh.getLastRow() - 1) + ' แถว · ' + sh.getLastColumn() + ' คอลัมน์');
+      head.forEach(function (h, i) { out.push('  ' + colName_(i + 1) + ': ' + h + (i >= x[1] ? '   (bridge ไม่ใช้)' : '')); });
+    });
+  const last = {};
+  bodyValues_(ss.getSheetByName(TECH.MASTER), 1).forEach(function (r) {
+    const jn = normJob_(r[0]); if (!TECH_RE.test(jn)) return;
+    const k = jn.slice(0, 7); if (!last[k] || jn > last[k]) last[k] = jn;
+  });
+  out.push('\nเลขล่าสุด: ' + (Object.keys(last).sort().map(function (k) { return last[k]; }).join(', ') || '-'));
+  console.log(out.join('\n'));
+  return out.join('\n');
+}
+
+// หนึ่งแถว MASTER_JOB (A–AJ) ตามลำดับคอลัมน์ของ createQuoteJob / createServiceJob ในแอปเดิม
+function techMasterRow_(job, old) {
+  const files = old ? old[21] : JSON.stringify((job.job_attachments || []).map(function (a) {
+    return { name: a.file_name, url: a.file_url };
+  }));
+  return [
+    job.job_no,                                   // A: Job No
+    job.doc_type,                                 // B: Job Type (QT / RP)
+    toDate_(job.request_date),                    // C: วันที่เปิดงาน
+    job.customer_name || '',                      // D: ลูกค้า
+    job.province || '',                           // E: สาขา / จังหวัด
+    job.machine_brand || '',                      // F: Brand
+    job.machine_model || '',                      // G: Model
+    job.serial_no || '',                          // H: Serial
+    job.warranty || '',                           // I: Warranty
+    job.status,                                   // J: Current Status
+    job.created_by || '',                         // K: ผู้รับผิดชอบ / ผู้แจ้ง
+    old ? old[11] : 'Normal',                     // L: Priority (คงค่าในชีต)
+    new Date(job.updated_at),                     // M: Last Update
+    job.doc_type === 'QT' ? (job.linked_job || '') : '',   // N: อ้างอิงงานซ่อม
+    job.bkrm_no || '',                            // O: BKRM No.
+    toDate_(job.purchase_date) || '',             // P: วันที่ซื้อเครื่อง
+    job.invoice_no || '',                         // Q: เลขที่บิล
+    job.error_code || '',                         // R: Error Code
+    job.symptom || '',                            // S: อาการเสีย
+    job.cause || '',                              // T: สาเหตุ / ข้อเสนอแนะ
+    job.factory_question || '',                   // U: คำถามถึงต่างประเทศ
+    files,                                        // V: ไฟล์แนบ
+    job.quote_from || '',                         // W: ขอราคาจาก
+    job.sales_person || '',                       // X: พนักงานขาย
+    job.customer_code || '',                      // Y: รหัสลูกค้า
+    job.project_name || '',                       // Z: ชื่อโครงการ
+    job.business_type || '',                      // AA: ประเภทธุรกิจ
+    job.shipping_address || '',                   // AB: สถานที่จัดส่ง
+    job.payment_method || '',                     // AC: วิธีชำระเงิน
+    job.shipping_method || '',                    // AD: วิธีขนส่ง
+    toDate_(job.delivery_date) || '',             // AE: กำหนดส่งสินค้า
+    numOrBlank_(job.sales_2024),                  // AF
+    numOrBlank_(job.sales_2025),                  // AG
+    numOrBlank_(job.sales_2026),                  // AH
+    job.tech_reason || '',                        // AI: เหตุผลการขอราคา
+    job.request_note || ''                        // AJ: หมายเหตุเพิ่มเติม
+  ];
+}
+
+function pushDirtyTechJobs_() {
+  const jobs = sbGet_('jobs?select=*,job_attachments(file_name,file_url)&sheet_dirty=eq.true&doc_type=in.(QT,RP)&order=created_at&limit=20');
+  if (!jobs.length) return;
+  const ss = SpreadsheetApp.openById(prop_('TECH_DB_ID'));
+  const master = ss.getSheetByName(TECH.MASTER);
+  const detail = ss.getSheetByName(TECH.DETAIL);
+  const service = ss.getSheetByName(TECH.SERVICE);
+  const statusSh = ss.getSheetByName(TECH.STATUS);
+
+  jobs.forEach(function (job) {
+    try {
+      const jn = enc_(job.job_no);
+      let row = findRow_(master, job.job_no);
+      if (row > 0 && !job.sheet_synced_at) {
+        throw new Error('เลขเอกสารชนกับงานในชีตช่าง: ' + job.job_no + ' — ไม่ได้เขียนทับ กรุณาตรวจสอบ');
+      }
+      const old = row > 0 ? master.getRange(row, 1, 1, TECH_MASTER_COLS).getValues()[0] : null;
+      const mrow = techMasterRow_(job, old);
+      // ถ้าในชีตมีการเปลี่ยนสถานะที่ใหม่กว่า ให้คงสถานะในชีตไว้
+      if (old && old[12] instanceof Date && old[12].getTime() > new Date(job.updated_at).getTime() + 1000) {
+        mrow[9] = old[9]; mrow[12] = old[12];
+      }
+      if (row > 0) master.getRange(row, 1, 1, TECH_MASTER_COLS).setValues([mrow]);
+      else appendRows_(master, [mrow]);
+
+      if (job.doc_type === 'QT' && job.items_dirty && detail) {
+        const items = sbGet_('job_items?select=*&order=line_no&job_no=eq.' + jn);
+        deleteRowsByJob_(detail, job.job_no);
+        appendRows_(detail, items.map(function (it) {
+          return [job.job_no, job.bkrm_no || '', '', job.machine_model || '', job.warranty || '', job.tech_reason || '',
+            it.model || '', it.product_name || '', Number(it.qty) || 0, Number(it.web_price) || 0, '',
+            job.shipping_method || '', '', it.item_remark || '', it.brand || ''];
+        }));
+      }
+      if (job.doc_type === 'RP' && service) {
+        const srow = findRowInCol_(service, 2, job.job_no);
+        if (srow > 0) service.getRange(srow, 20).setValue(mrow[9]);
+        else appendRows_(service, [['', job.job_no, job.bkrm_no || '', '', '', job.customer_name || '', job.province || '',
+          job.machine_brand || '', job.machine_model || '', job.serial_no || '', job.warranty || '',
+          job.symptom || '', job.cause || '', '', '', job.created_by || '', '', '', job.owner_email || '', mrow[9]]]);
+      }
+
+      const logs = sbGet_('job_status_log?select=*&synced_to_sheet=eq.false&order=ts&job_no=eq.' + jn);
+      appendRows_(statusSh, logs.map(function (l) { return [l.job_no, new Date(l.ts), l.status, l.remark, l.updated_by]; }));
+      SpreadsheetApp.flush();
+
+      if (logs.length) sbPatch_('job_status_log?id=in.(' + ids_(logs) + ')', { synced_to_sheet: true });
+      sbPatch_('jobs?job_no=eq.' + jn + '&dirty_at=eq.' + enc_(job.dirty_at), {
+        sheet_dirty: false, items_dirty: false, sheet_synced_at: new Date().toISOString()
+      });
+    } catch (err) {
+      console.log('push tech', job.job_no, err);
+    }
+  });
+}
+
+function pullTech_() {
+  const ss = SpreadsheetApp.openById(prop_('TECH_DB_ID'));
+  const masterVals = bodyValues_(ss.getSheetByName(TECH.MASTER), TECH_MASTER_COLS);
+  const dbJobs = {};
+  sbGetAll_('jobs?select=job_no,status,updated_at&doc_type=in.(QT,RP)').forEach(function (j) { dbJobs[j.job_no] = j; });
+
+  // (ก) งานที่เปิดจากแอปเดิม → นำเข้า (รายการอะไหล่เรียงตามลำดับแถวในชีต)
+  const missing = masterVals.filter(function (r) { const jn = normJob_(r[0]); return TECH_RE.test(jn) && !dbJobs[jn]; });
+  if (missing.length) {
+    const itemsByJob = {};
+    bodyValues_(ss.getSheetByName(TECH.DETAIL), TECH_DETAIL_COLS).forEach(function (d) {
+      const jn = normJob_(d[0]); if (!TECH_RE.test(jn)) return;
+      const list = itemsByJob[jn] = itemsByJob[jn] || [];
+      list.push({ lineNo: list.length + 1, model: str_(d[6]), name: str_(d[7]), qty: str_(d[8]),
+        webPrice: str_(d[9]), remark: str_(d[13]), brand: str_(d[14]) });
+    });
+    const payload = missing.map(function (r) {
+      const jn = normJob_(r[0]);
+      return {
+        job: { jobNo: jn, date: dateStr_(r[2]), customer: str_(r[3]), province: str_(r[4]), machineBrand: str_(r[5]),
+          machineModel: str_(r[6]), serialNo: str_(r[7]), warranty: str_(r[8]), status: str_(r[9]),
+          createdBy: str_(r[10]), updatedAt: iso_(r[12]), linkedJob: str_(r[13]), bkrmNo: str_(r[14]),
+          purchaseDate: dateStr_(r[15]), invoiceNo: str_(r[16]), errorCode: str_(r[17]), symptom: str_(r[18]),
+          cause: str_(r[19]), factoryQuestion: str_(r[20]), quoteFrom: str_(r[22]), salesPerson: str_(r[23]),
+          customerCode: str_(r[24]), projectName: str_(r[25]), businessType: str_(r[26]),
+          shippingAddress: str_(r[27]), paymentMethod: str_(r[28]), shippingMethod: str_(r[29]),
+          deliveryDate: dateStr_(r[30]), sales2024: str_(r[31]), sales2025: str_(r[32]), sales2026: str_(r[33]),
+          techReason: str_(r[34]), additionalNote: str_(r[35]) },
+        items: itemsByJob[jn] || []
+      };
+    });
+    chunk_(payload, 100).forEach(function (c) { sbRpc_('bridge_import_tech_jobs', { p: c }); });
+  }
+
+  // (ข) สถานะที่ช่าง/ต่างประเทศเปลี่ยนในชีตเดิม และใหม่กว่าใน DB
+  const changes = [];
+  masterVals.forEach(function (r) {
+    const jn = normJob_(r[0]), db = dbJobs[jn];
+    if (!db || !(r[12] instanceof Date)) return;
+    if (str_(r[9]) && str_(r[9]) !== db.status && r[12].getTime() > new Date(db.updated_at).getTime() + 1000) {
+      changes.push({ jobNo: jn, status: str_(r[9]), updatedAt: r[12].toISOString(), updatedBy: 'ชีตช่าง' });
+    }
+  });
+  chunk_(changes, 200).forEach(function (c) { sbRpc_('bridge_apply_status', { p: c }); });
+
+  // (ค) แถวประวัติสถานะใหม่
+  const props = PropertiesService.getScriptProperties();
+  const st = readNewRows_(ss.getSheetByName(TECH.STATUS), 5, Number(props.getProperty('LAST_TECH_STATUS_ROW') || 1));
+  const rows = st.rows.filter(function (r) { return TECH_RE.test(normJob_(r[0])) && r[1] instanceof Date; })
+    .map(function (r) { return { jobNo: normJob_(r[0]), ts: truncSec_(r[1]), status: str_(r[2]), remark: str_(r[3]), updatedBy: str_(r[4]) }; });
+  for (let i = 0; i < rows.length; i += 500) sbRpc_('bridge_ingest_events', { p: { status: rows.slice(i, i + 500), comments: [] } });
+  props.setProperty('LAST_TECH_STATUS_ROW', String(st.lastRow));
 }
 
 /*******************************************************************************
@@ -570,6 +773,13 @@ function findRow_(sheet, jobNo) {
     .matchEntireCell(true).matchCase(false).findNext();
   return f ? f.getRow() : -1;
 }
+function findRowInCol_(sheet, col, jobNo) {
+  if (sheet.getLastRow() < 2) return -1;
+  const f = sheet.getRange(2, col, sheet.getLastRow() - 1, 1).createTextFinder(jobNo)
+    .matchEntireCell(true).matchCase(false).findNext();
+  return f ? f.getRow() : -1;
+}
+function colName_(n) { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
 function deleteRowsByJob_(sheet, jobNo) {
   if (sheet.getLastRow() < 2) return;
   const vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getDisplayValues();

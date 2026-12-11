@@ -139,11 +139,19 @@
 2. Supabase → Authentication → URL Configuration → Redirect URLs เพิ่ม `https://<โดเมน>/tech/`
 3. เพิ่มช่างใน `app_users` ด้วย `dept = 'TECH'`
 4. วางโค้ด `bridge/Code.gs` ใหม่ใน Apps Script (ให้ช่างอัปโหลดไฟล์แนบได้)
-5. **ก่อนเปิดใช้จริง** ตั้งเลขเอกสารให้ต่อจากเลขล่าสุดในชีตเดิมของช่าง ไม่งั้นเลขจะชนกัน
-   ```sql
-   insert into rfq.doc_counters(prefix, yr, last_no) values ('QT', 2026, <เลข QT ล่าสุด>), ('RP', 2026, <เลข RP ล่าสุด>)
-   on conflict (prefix, yr) do update set last_no = greatest(rfq.doc_counters.last_no, excluded.last_no);
-   ```
+5. **เชื่อมชีตเดิมของช่าง** (MASTER_JOB) — ทำก่อนให้ช่างเปิดงานจริงบนเว็บ
+   1. SQL Editor → รัน `supabase/006_tech_bridge.sql`
+   2. วาง `bridge/Code.gs` ใหม่ → รัน `setupDefaultProperties` (เพิ่ม `TECH_DB_ID` = ชีตช่าง)
+   3. รัน `checkTechSheet` → ตรวจใน Execution log ว่าหัวคอลัมน์ตรงกับที่ bridge ใช้ (MASTER_JOB A–AJ,
+      PRICE_REQUEST_DETAIL A–O, SERVICE_DETAIL A–T, JOB_STATUS_LOG A–E) และดูเลข QT/RP ล่าสุด
+   4. ลบงานทดสอบของช่างที่สร้างบนเว็บ (ยังไม่เคยลงชีต) ไม่งั้นจะถูกเขียนลงชีตจริง/เลขชน
+      ```sql
+      select job_no, customer_name from rfq.jobs where dept = 'TECH' and sheet_synced_at is null;  -- ตรวจก่อน
+      delete from rfq.jobs where dept = 'TECH' and sheet_synced_at is null;
+      ```
+   5. Script Properties ตั้ง `TECH_SYNC` = `on` → รัน `pullTick` เองหนึ่งครั้ง (นำเข้างานเดิมทั้งหมด
+      และตั้งเลขบนเว็บต่อจากเลขล่าสุดให้อัตโนมัติ)
+   ปิด sync ชั่วคราวได้โดยลบ `TECH_SYNC`
 
 เส้นทางงาน:
 - **QT ขอราคาอะไหล่**: ช่างเปิดงาน (เตรียมส่ง RFQ) → ใช้ขั้นตอนเดียวกับ SQ ทุกขั้น → ช่างเห็นราคาขาย (ไม่เห็นต้นทุน)
@@ -152,7 +160,10 @@
   ถ้าไม่ใส่คำถาม งานไม่ขึ้นคิวต่างประเทศ
 - ช่างกด "ขอราคาอะไหล่จากงานนี้" ในงานซ่อม → เปิด QT ที่ดึงลูกค้า/ข้อมูลเครื่องมาให้ และผูกกับงานซ่อม
   เมื่อช่างตั้ง QT เป็น "สั่งซื้อแล้ว" งานซ่อมจะเป็น "รออะไหล่เข้า" อัตโนมัติ
-- **ยังไม่ได้เชื่อมกับชีตเดิมของช่าง** (MASTER_JOB) — รอข้อมูลคอลัมน์ชีตจริง
+- sync กับชีตช่าง: เว็บ → ชีต ทุก 1 นาที (MASTER_JOB, อะไหล่, SERVICE_DETAIL, ประวัติสถานะ) /
+  ชีต → เว็บ ทุก 5 นาที (งานที่เปิดจากแอปเดิม, สถานะที่เปลี่ยนในชีต, ประวัติสถานะ)
+  ยังไม่ sync: แชท (JOB_COMMENTS ของแอปช่างอยู่คนละไฟล์) และราคาที่ `syncCostPrices` ของแอปเดิมดึงมา
+  งาน SV-… รุ่นเก่ามากไม่นำเข้า
 
 ### 8) เฟส 3 (ต่อ): รายงานผู้บริหาร `/report/`
 
