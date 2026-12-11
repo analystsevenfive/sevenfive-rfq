@@ -550,9 +550,50 @@ function techMasterRow_(job, old) {
 
 // เวลาแก้ล่าสุดของแถวในชีตช่าง: ค่าที่ใหม่กว่าระหว่าง M (Last Update) กับ AM (Updated At)
 function techSheetTime_(r) {
-  const a = r[12] instanceof Date ? r[12].getTime() : 0;
-  const b = r[38] instanceof Date ? r[38].getTime() : 0;
+  const da = sheetDate_(r[12]), db = sheetDate_(r[38]);
+  const a = da ? da.getTime() : 0, b = db ? db.getTime() : 0;
   return Math.max(a, b) ? new Date(Math.max(a, b)) : null;
+}
+
+// วันที่ในชีตช่างบางช่องเป็นข้อความ เช่น "22/2/2026, 18:40:05" (วัน/เดือน/ปี · ปี พ.ศ. ก็ได้)
+function sheetDate_(v) {
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  const s = String(v === null || v === undefined ? '' : v).trim();
+  if (!s) return null;
+  const n = s.split(/[^0-9]+/).filter(String).map(Number);
+  if (n.length < 3) return null;
+  let d = n[0], m = n[1], y = n[2];
+  if (n[0] > 31) { y = n[0]; m = n[1]; d = n[2]; }
+  if (y > 2400) y -= 543;
+  if (!(y > 1900 && m >= 1 && m <= 12 && d >= 1 && d <= 31)) return null;
+  return new Date(y, m - 1, d, n[3] || 0, n[4] || 0, n[5] || 0);
+}
+
+/**
+ * รันเองถ้าประวัติสถานะ/วันที่ของงานช่างนำเข้าไม่ครบ:
+ * แสดงชนิดข้อมูลในชีต แล้วอ่าน JOB_STATUS_LOG ใหม่ทั้งหมด (ไม่เกิดข้อมูลซ้ำ)
+ */
+function reimportTechStatusLog() {
+  const ss = SpreadsheetApp.openById(prop_('TECH_DB_ID'));
+  const st = allValues_(ss.getSheetByName(TECH.STATUS), 5);
+  const m = allValues_(ss.getSheetByName(TECH.MASTER), TECH_MASTER_COLS).filter(function (r) { return TECH_RE.test(normJob_(r[0])); });
+  const kind = function (v) { return v instanceof Date ? 'Date' : (v === '' ? 'ว่าง' : 'ข้อความ "' + String(v).slice(0, 25) + '"'); };
+  const out = ['JOB_STATUS_LOG ' + st.length + ' แถว · เลขงานถูกรูปแบบ ' +
+    st.filter(function (r) { return TECH_RE.test(normJob_(r[0])); }).length + ' · อ่านวันที่ได้ ' +
+    st.filter(function (r) { return TECH_RE.test(normJob_(r[0])) && sheetDate_(r[1]); }).length];
+  if (st[0]) out.push('ตัวอย่าง B1: ' + kind(st[0][1]));
+  if (m[0]) out.push('MASTER_JOB แถวแรก ' + normJob_(m[0][0]) + ': C=' + kind(m[0][2]) + ' · K=' + kind(m[0][10]) +
+    ' · M=' + kind(m[0][12]) + ' · AL=' + kind(m[0][37]) + ' · AM=' + kind(m[0][38]) + ' · AN=' + kind(m[0][39]));
+  out.push('MASTER_JOB ที่มีชื่อใน K: ' + m.filter(function (r) { return str_(r[10]).trim(); }).length + ' / ' + m.length);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    PropertiesService.getScriptProperties().setProperty('LAST_TECH_STATUS_ROW', '0');
+    pullTech_();
+  } finally { lock.releaseLock(); }
+  out.push('อ่านประวัติสถานะใหม่แล้ว');
+  console.log(out.join('\n'));
+  return out.join('\n');
 }
 
 function pushDirtyTechJobs_() {
@@ -632,16 +673,16 @@ function pullTech_() {
     const payload = missing.map(function (r) {
       const jn = normJob_(r[0]);
       return {
-        job: { jobNo: jn, date: dateStr_(r[2]), customer: str_(r[3]), province: str_(r[4]), machineBrand: str_(r[5]),
+        job: { jobNo: jn, date: dateStr_(sheetDate_(r[2])), customer: str_(r[3]), province: str_(r[4]), machineBrand: str_(r[5]),
           machineModel: str_(r[6]), serialNo: str_(r[7]), warranty: str_(r[8]), status: str_(r[9]),
           createdBy: str_(r[10]), updatedAt: iso_(techSheetTime_(r)), linkedJob: str_(r[13]), bkrmNo: str_(r[14]),
-          purchaseDate: dateStr_(r[15]), invoiceNo: str_(r[16]), errorCode: str_(r[17]), symptom: str_(r[18]),
+          purchaseDate: dateStr_(sheetDate_(r[15])), invoiceNo: str_(r[16]), errorCode: str_(r[17]), symptom: str_(r[18]),
           cause: str_(r[19]), factoryQuestion: str_(r[20]), quoteFrom: str_(r[22]), salesPerson: str_(r[23]),
           customerCode: str_(r[24]), projectName: str_(r[25]), businessType: str_(r[26]),
           shippingAddress: str_(r[27]), paymentMethod: str_(r[28]), shippingMethod: str_(r[29]),
-          deliveryDate: dateStr_(r[30]), sales2024: str_(r[31]), sales2025: str_(r[32]), sales2026: str_(r[33]),
+          deliveryDate: dateStr_(sheetDate_(r[30])), sales2024: str_(r[31]), sales2025: str_(r[32]), sales2026: str_(r[33]),
           techReason: str_(r[34]), additionalNote: str_(r[35]), factoryAnswer: str_(r[36]),
-          createdAt: iso_(r[37]), updatedBy: str_(r[39]) || 'ชีตช่าง' },
+          createdAt: iso_(sheetDate_(r[37])), updatedBy: str_(r[39]) || 'ชีตช่าง' },
         items: itemsByJob[jn] || []
       };
     });
@@ -669,8 +710,8 @@ function pullTech_() {
   // (ค) แถวประวัติสถานะใหม่
   const props = PropertiesService.getScriptProperties();
   const st = readNewRows_(ss.getSheetByName(TECH.STATUS), 5, Number(props.getProperty('LAST_TECH_STATUS_ROW') || 0));
-  const rows = st.rows.filter(function (r) { return TECH_RE.test(normJob_(r[0])) && r[1] instanceof Date; })
-    .map(function (r) { return { jobNo: normJob_(r[0]), ts: truncSec_(r[1]), status: str_(r[2]), remark: str_(r[3]), updatedBy: str_(r[4]) }; });
+  const rows = st.rows.filter(function (r) { return TECH_RE.test(normJob_(r[0])) && sheetDate_(r[1]); })
+    .map(function (r) { return { jobNo: normJob_(r[0]), ts: truncSec_(sheetDate_(r[1])), status: str_(r[2]), remark: str_(r[3]), updatedBy: str_(r[4]) }; });
   for (let i = 0; i < rows.length; i += 500) sbRpc_('bridge_ingest_events', { p: { status: rows.slice(i, i + 500), comments: [] } });
   props.setProperty('LAST_TECH_STATUS_ROW', String(st.lastRow));
 }
