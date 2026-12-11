@@ -38,7 +38,7 @@ const SQ_RE = /^SQ-\d{4}-\d{4}$/;
 const TECH = Object.freeze({
   MASTER: 'MASTER_JOB', DETAIL: 'PRICE_REQUEST_DETAIL', SERVICE: 'SERVICE_DETAIL', STATUS: 'JOB_STATUS_LOG'
 });
-const TECH_MASTER_COLS = 36;   // A–AJ
+const TECH_MASTER_COLS = 40;   // A–AN (AK คำตอบโรงงาน, AL Created At, AM Updated At, AN Updated By)
 const TECH_DETAIL_COLS = 15;   // A–O
 const TECH_SERVICE_COLS = 20;  // A–T
 const TECH_RE = /^(QT|RP)-\d{4}-\d{4}$/;
@@ -540,8 +540,19 @@ function techMasterRow_(job, old) {
     numOrBlank_(job.sales_2025),                  // AG
     numOrBlank_(job.sales_2026),                  // AH
     job.tech_reason || '',                        // AI: เหตุผลการขอราคา
-    job.request_note || ''                        // AJ: หมายเหตุเพิ่มเติม
+    job.request_note || '',                       // AJ: หมายเหตุเพิ่มเติม
+    job.factory_answer || (old ? old[36] : ''),   // AK: การตอบกลับจากโรงงาน
+    old && old[37] ? old[37] : new Date(job.created_at),   // AL: Created At (คงค่าในชีต)
+    new Date(job.updated_at),                     // AM: Updated At
+    job.updated_by || ''                          // AN: Updated By
   ];
+}
+
+// เวลาแก้ล่าสุดของแถวในชีตช่าง: ค่าที่ใหม่กว่าระหว่าง M (Last Update) กับ AM (Updated At)
+function techSheetTime_(r) {
+  const a = r[12] instanceof Date ? r[12].getTime() : 0;
+  const b = r[38] instanceof Date ? r[38].getTime() : 0;
+  return Math.max(a, b) ? new Date(Math.max(a, b)) : null;
 }
 
 function pushDirtyTechJobs_() {
@@ -563,8 +574,9 @@ function pushDirtyTechJobs_() {
       const old = row > 0 ? master.getRange(row, 1, 1, TECH_MASTER_COLS).getValues()[0] : null;
       const mrow = techMasterRow_(job, old);
       // ถ้าในชีตมีการเปลี่ยนสถานะที่ใหม่กว่า ให้คงสถานะในชีตไว้
-      if (old && old[12] instanceof Date && old[12].getTime() > new Date(job.updated_at).getTime() + 1000) {
-        mrow[9] = old[9]; mrow[12] = old[12];
+      const sheetAt = old ? techSheetTime_(old) : null;
+      if (sheetAt && sheetAt.getTime() > new Date(job.updated_at).getTime() + 1000) {
+        mrow[9] = old[9]; mrow[12] = old[12]; mrow[38] = old[38]; mrow[39] = old[39];
       }
       if (row > 0) master.getRange(row, 1, 1, TECH_MASTER_COLS).setValues([mrow]);
       else appendRows_(master, [mrow]);
@@ -604,7 +616,8 @@ function pullTech_() {
   const ss = SpreadsheetApp.openById(prop_('TECH_DB_ID'));
   const masterVals = allValues_(ss.getSheetByName(TECH.MASTER), TECH_MASTER_COLS);
   const dbJobs = {};
-  sbGetAll_('jobs?select=job_no,status,updated_at&doc_type=in.(QT,RP)').forEach(function (j) { dbJobs[j.job_no] = j; });
+  sbGetAll_('jobs?select=job_no,status,updated_at,sheet_dirty,factory_answer&doc_type=in.(QT,RP)')
+    .forEach(function (j) { dbJobs[j.job_no] = j; });
 
   // (ก) งานที่เปิดจากแอปเดิม → นำเข้า (รายการอะไหล่เรียงตามลำดับแถวในชีต)
   const missing = masterVals.filter(function (r) { const jn = normJob_(r[0]); return TECH_RE.test(jn) && !dbJobs[jn]; });
@@ -621,13 +634,14 @@ function pullTech_() {
       return {
         job: { jobNo: jn, date: dateStr_(r[2]), customer: str_(r[3]), province: str_(r[4]), machineBrand: str_(r[5]),
           machineModel: str_(r[6]), serialNo: str_(r[7]), warranty: str_(r[8]), status: str_(r[9]),
-          createdBy: str_(r[10]), updatedAt: iso_(r[12]), linkedJob: str_(r[13]), bkrmNo: str_(r[14]),
+          createdBy: str_(r[10]), updatedAt: iso_(techSheetTime_(r)), linkedJob: str_(r[13]), bkrmNo: str_(r[14]),
           purchaseDate: dateStr_(r[15]), invoiceNo: str_(r[16]), errorCode: str_(r[17]), symptom: str_(r[18]),
           cause: str_(r[19]), factoryQuestion: str_(r[20]), quoteFrom: str_(r[22]), salesPerson: str_(r[23]),
           customerCode: str_(r[24]), projectName: str_(r[25]), businessType: str_(r[26]),
           shippingAddress: str_(r[27]), paymentMethod: str_(r[28]), shippingMethod: str_(r[29]),
           deliveryDate: dateStr_(r[30]), sales2024: str_(r[31]), sales2025: str_(r[32]), sales2026: str_(r[33]),
-          techReason: str_(r[34]), additionalNote: str_(r[35]) },
+          techReason: str_(r[34]), additionalNote: str_(r[35]), factoryAnswer: str_(r[36]),
+          createdAt: iso_(r[37]), updatedBy: str_(r[39]) || 'ชีตช่าง' },
         items: itemsByJob[jn] || []
       };
     });
@@ -635,15 +649,22 @@ function pullTech_() {
   }
 
   // (ข) สถานะที่ช่าง/ต่างประเทศเปลี่ยนในชีตเดิม และใหม่กว่าใน DB
-  const changes = [];
+  const changes = [], answers = [];
   masterVals.forEach(function (r) {
     const jn = normJob_(r[0]), db = dbJobs[jn];
-    if (!db || !(r[12] instanceof Date)) return;
-    if (str_(r[9]) && str_(r[9]) !== db.status && r[12].getTime() > new Date(db.updated_at).getTime() + 1000) {
-      changes.push({ jobNo: jn, status: str_(r[9]), updatedAt: r[12].toISOString(), updatedBy: 'ชีตช่าง' });
+    if (!db) return;
+    const at = techSheetTime_(r);
+    if (at && str_(r[9]) && str_(r[9]) !== db.status && at.getTime() > new Date(db.updated_at).getTime() + 1000) {
+      changes.push({ jobNo: jn, status: str_(r[9]), updatedAt: at.toISOString(), updatedBy: str_(r[39]) || 'ชีตช่าง' });
+    }
+    // (ข2) คำตอบโรงงานที่ต่างประเทศกรอกในคอลัมน์ AK (ข้ามถ้าเว็บมีการแก้ที่ยังไม่ได้เขียนลงชีต)
+    const ans = str_(r[36]).trim();
+    if (ans && !db.sheet_dirty && ans !== String(db.factory_answer || '').trim()) {
+      answers.push({ jobNo: jn, answer: ans, at: at ? at.toISOString() : null });
     }
   });
   chunk_(changes, 200).forEach(function (c) { sbRpc_('bridge_apply_status', { p: c }); });
+  chunk_(answers, 200).forEach(function (c) { sbRpc_('bridge_apply_tech_answers', { p: c }); });
 
   // (ค) แถวประวัติสถานะใหม่
   const props = PropertiesService.getScriptProperties();

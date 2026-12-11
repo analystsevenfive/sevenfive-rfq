@@ -28,7 +28,8 @@ begin
                      purchase_date, invoice_no, error_code, symptom, cause, factory_question, quote_from,
                      sales_person, project_name, business_type, shipping_address, payment_method,
                      shipping_method, delivery_date, sales_2024, sales_2025, sales_2026, tech_reason,
-                     request_note, created_at, updated_at, updated_by,
+                     request_note, factory_answer, answered_at, answered_by,
+                     created_at, updated_at, updated_by,
                      sheet_dirty, items_dirty, sheet_synced_at)
     values (v_job, v_type, 'TECH', coalesce(to_date_or_null(j->>'date'), current_date),
             coalesce(nullif(btrim(j->>'status'), ''), case v_type when 'QT' then 'เตรียมส่ง RFQ' else 'เปิดงาน' end),
@@ -48,6 +49,9 @@ begin
             nullif(btrim(j->>'shippingMethod'), ''), to_date_or_null(j->>'deliveryDate'),
             to_num(j->>'sales2024'), to_num(j->>'sales2025'), to_num(j->>'sales2026'),
             nullif(btrim(j->>'techReason'), ''), nullif(btrim(j->>'additionalNote'), ''),
+            nullif(btrim(j->>'factoryAnswer'), ''),
+            case when nullif(btrim(j->>'factoryAnswer'), '') is not null then coalesce((j->>'updatedAt')::timestamptz, now()) end,
+            case when nullif(btrim(j->>'factoryAnswer'), '') is not null then 'ชีตช่าง' end,
             coalesce((j->>'createdAt')::timestamptz, (to_date_or_null(j->>'date'))::timestamptz, now()),
             coalesce((j->>'updatedAt')::timestamptz, now()), coalesce(j->>'updatedBy', 'sheet'),
             false, false, now());
@@ -68,3 +72,31 @@ end $$;
 
 revoke execute on function rfq.bridge_import_tech_jobs(jsonb) from public, authenticated;
 grant execute on function rfq.bridge_import_tech_jobs(jsonb) to service_role;
+
+-- คำตอบโรงงานที่กรอกในชีตช่าง (คอลัมน์ AK) → ระบบใหม่
+-- p = [{jobNo, answer, at}] · ไม่ตั้ง sheet_dirty (ค่ามาจากชีตอยู่แล้ว ไม่ต้องเขียนกลับ)
+create or replace function rfq.bridge_apply_tech_answers(p jsonb)
+returns int language plpgsql security definer set search_path = rfq as $$
+declare r jsonb; v_job text; v_ans text; n int := 0;
+begin
+  for r in select * from jsonb_array_elements(p) loop
+    v_job := upper(btrim(coalesce(r->>'jobNo', '')));
+    v_ans := nullif(btrim(coalesce(r->>'answer', '')), '');
+    if v_ans is null then continue; end if;
+    update jobs set factory_answer = v_ans,
+                    answered_at = coalesce((r->>'at')::timestamptz, now()), answered_by = 'ชีตช่าง'
+     where job_no = v_job and doc_type in ('QT', 'RP') and not sheet_dirty
+       and factory_answer is distinct from v_ans;
+    if found then
+      insert into job_status_log(job_no, status, remark, updated_by, synced_to_sheet)
+      select v_job, status, 'คำตอบโรงงาน (จากชีต): ' || left(v_ans, 200), 'ชีตช่าง', true
+        from jobs where job_no = v_job
+      on conflict do nothing;
+      n := n + 1;
+    end if;
+  end loop;
+  return n;
+end $$;
+
+revoke execute on function rfq.bridge_apply_tech_answers(jsonb) from public, authenticated;
+grant execute on function rfq.bridge_apply_tech_answers(jsonb) to service_role;
