@@ -48,7 +48,8 @@ const RP_DONE = ['ซ่อมเสร็จ', 'ปิดงาน', 'ยกเ
 const STUCK_DAYS = 7;
 const isQuote = r => r.doc_type !== 'RP';
 const isCancel = r => r.status === 'ยกเลิก';
-const isPriced = r => !!r.t_priced || PRICED.includes(r.status);
+// งานจากชีตเดิม: ต่างประเทศ/ต้นทุนอาจกรอกราคาขายในชีตครบแล้วแต่ไม่ได้เปลี่ยนสถานะ → นับว่าได้ราคา
+const isPriced = r => !!r.t_priced || PRICED.includes(r.status) || (r.item_count > 0 && r.priced_items >= r.item_count);
 const isWon = r => !!r.t_won || WON.includes(r.status);
 const isTaken = r => !!r.t_taken || !!r.assignee_email || isPriced(r);
 // งานที่ยังรอฝั่งบริษัท (ยังไม่ได้ราคา / ซ่อมยังไม่เสร็จ)
