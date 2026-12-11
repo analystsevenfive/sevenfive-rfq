@@ -464,7 +464,7 @@ function resetPullPointers() {
   const props = PropertiesService.getScriptProperties();
   props.setProperty('LAST_STATUS_ROW', '1');
   props.setProperty('LAST_COMMENT_ROW', '1');
-  props.setProperty('LAST_TECH_STATUS_ROW', '1');
+  props.setProperty('LAST_TECH_STATUS_ROW', '0');
 }
 
 /*******************************************************************************
@@ -490,7 +490,7 @@ function checkTechSheet() {
       head.forEach(function (h, i) { out.push('  ' + colName_(i + 1) + ': ' + h + (i >= x[1] ? '   (bridge ไม่ใช้)' : '')); });
     });
   const last = {};
-  bodyValues_(ss.getSheetByName(TECH.MASTER), 1).forEach(function (r) {
+  allValues_(ss.getSheetByName(TECH.MASTER), 1).forEach(function (r) {
     const jn = normJob_(r[0]); if (!TECH_RE.test(jn)) return;
     const k = jn.slice(0, 7); if (!last[k] || jn > last[k]) last[k] = jn;
   });
@@ -602,7 +602,7 @@ function pushDirtyTechJobs_() {
 
 function pullTech_() {
   const ss = SpreadsheetApp.openById(prop_('TECH_DB_ID'));
-  const masterVals = bodyValues_(ss.getSheetByName(TECH.MASTER), TECH_MASTER_COLS);
+  const masterVals = allValues_(ss.getSheetByName(TECH.MASTER), TECH_MASTER_COLS);
   const dbJobs = {};
   sbGetAll_('jobs?select=job_no,status,updated_at&doc_type=in.(QT,RP)').forEach(function (j) { dbJobs[j.job_no] = j; });
 
@@ -610,7 +610,7 @@ function pullTech_() {
   const missing = masterVals.filter(function (r) { const jn = normJob_(r[0]); return TECH_RE.test(jn) && !dbJobs[jn]; });
   if (missing.length) {
     const itemsByJob = {};
-    bodyValues_(ss.getSheetByName(TECH.DETAIL), TECH_DETAIL_COLS).forEach(function (d) {
+    allValues_(ss.getSheetByName(TECH.DETAIL), TECH_DETAIL_COLS).forEach(function (d) {
       const jn = normJob_(d[0]); if (!TECH_RE.test(jn)) return;
       const list = itemsByJob[jn] = itemsByJob[jn] || [];
       list.push({ lineNo: list.length + 1, model: str_(d[6]), name: str_(d[7]), qty: str_(d[8]),
@@ -647,7 +647,7 @@ function pullTech_() {
 
   // (ค) แถวประวัติสถานะใหม่
   const props = PropertiesService.getScriptProperties();
-  const st = readNewRows_(ss.getSheetByName(TECH.STATUS), 5, Number(props.getProperty('LAST_TECH_STATUS_ROW') || 1));
+  const st = readNewRows_(ss.getSheetByName(TECH.STATUS), 5, Number(props.getProperty('LAST_TECH_STATUS_ROW') || 0));
   const rows = st.rows.filter(function (r) { return TECH_RE.test(normJob_(r[0])) && r[1] instanceof Date; })
     .map(function (r) { return { jobNo: normJob_(r[0]), ts: truncSec_(r[1]), status: str_(r[2]), remark: str_(r[3]), updatedBy: str_(r[4]) }; });
   for (let i = 0; i < rows.length; i += 500) sbRpc_('bridge_ingest_events', { p: { status: rows.slice(i, i + 500), comments: [] } });
@@ -751,6 +751,11 @@ function bodyValues_(sheet, width) {
   if (!sheet || sheet.getLastRow() < 2) return [];
   return sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues();
 }
+// อ่านตั้งแต่แถว 1 (บางแท็บของชีตช่างไม่มีหัวคอลัมน์) — ผู้เรียกกรองด้วยรูปแบบเลขงานเอง
+function allValues_(sheet, width) {
+  if (!sheet || sheet.getLastRow() < 1) return [];
+  return sheet.getRange(1, 1, sheet.getLastRow(), width).getValues();
+}
 function readNewRows_(sheet, width, lastRead) {
   const last = sheet ? sheet.getLastRow() : 1;
   if (last <= lastRead) return { rows: [], lastRow: Math.min(lastRead, Math.max(last, 1)) };
@@ -768,23 +773,23 @@ function appendRows_(sheet, rows) {
   dest.setValues(rows);
 }
 function findRow_(sheet, jobNo) {
-  if (sheet.getLastRow() < 2) return -1;
-  const f = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).createTextFinder(jobNo)
+  if (sheet.getLastRow() < 1) return -1;
+  const f = sheet.getRange(1, 1, sheet.getLastRow(), 1).createTextFinder(jobNo)
     .matchEntireCell(true).matchCase(false).findNext();
   return f ? f.getRow() : -1;
 }
 function findRowInCol_(sheet, col, jobNo) {
-  if (sheet.getLastRow() < 2) return -1;
-  const f = sheet.getRange(2, col, sheet.getLastRow() - 1, 1).createTextFinder(jobNo)
+  if (sheet.getLastRow() < 1) return -1;
+  const f = sheet.getRange(1, col, sheet.getLastRow(), 1).createTextFinder(jobNo)
     .matchEntireCell(true).matchCase(false).findNext();
   return f ? f.getRow() : -1;
 }
 function colName_(n) { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
 function deleteRowsByJob_(sheet, jobNo) {
-  if (sheet.getLastRow() < 2) return;
-  const vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getDisplayValues();
+  if (sheet.getLastRow() < 1) return;
+  const vals = sheet.getRange(1, 1, sheet.getLastRow(), 1).getDisplayValues();
   for (let i = vals.length - 1; i >= 0; i--) {
-    if (normJob_(vals[i][0]) === jobNo) sheet.deleteRow(i + 2);
+    if (normJob_(vals[i][0]) === jobNo) sheet.deleteRow(i + 1);
   }
 }
 /** hash ของช่องราคา (L,M,N,O) ใช้ทั้งตอนเขียนและตอนอ่าน ต้องคำนวณแบบเดียวกัน */
