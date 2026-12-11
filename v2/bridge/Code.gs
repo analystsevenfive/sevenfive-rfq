@@ -795,8 +795,9 @@ function pricingHash_(detailRows) {
   return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, sig, Utilities.Charset.UTF_8));
 }
 function normJob_(v) {
+  // ใช้รหัส \u แทนตัวอักษรล่องหน เพื่อให้ copy/paste แล้วไม่หาย
   return str_(v).normalize('NFKC').replace(/[​-‍⁠﻿]/g, '')
-    .replace(/[‐‑‒–—−]/g, '-').replace(/\s+/g, '').toUpperCase();
+    .replace(/[‐-―−]/g, '-').replace(/\s+/g, '').toUpperCase();
 }
 function str_(v) { return v === null || v === undefined ? '' : (v instanceof Date ? v.toISOString() : String(v)); }
 function numOrBlank_(v) {
