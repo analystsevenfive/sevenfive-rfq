@@ -195,6 +195,7 @@ function TopBar({ ctx, view, rows, switchMode }) {
     <nav class="topnav" aria-label="เมนูหลัก">
       <a href="#/" class=${view === 'queue' || view === 'job' ? 'active' : ''}>คิวงาน</a>
       ${isBoss(me) && html`<a href="#/approve" class=${view === 'approve' ? 'active' : ''}>รออนุมัติ${pending ? html` <span class="count-badge">${pending}</span>` : ''}</a>`}
+      ${isBoss(me) && html`<a href="../report/">รายงาน</a>`}
     </nav>
     <div class="user">
       ${switchMode && html`<div class="seg" role="group" aria-label="มุมมอง">
