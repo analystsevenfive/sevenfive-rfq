@@ -277,7 +277,7 @@ function sendInboxDigests_(force) {
   const emails = Object.keys(byUser);
   const users = {};
   sbGet_('app_users?select=email,display_name,dept,active,email_notify&email=in.(' +
-    emails.map(function (e) { return '"' + e.replace(/"/g, '') + '"'; }).join(',') + ')')
+    emails.map(function (e) { return enc_('"' + e.replace(/"/g, '') + '"'); }).join(',') + ')')
     .forEach(function (u) { users[u.email] = u; });
 
   let sent = 0;
