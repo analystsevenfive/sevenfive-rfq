@@ -105,3 +105,5 @@ export async function loadInbox() {
     .order('created_at', { ascending: false }).limit(40));
 }
 export const markRead = ids => rpc('inbox_mark_read', { p_ids: ids || null });
+export const getEmailNotify = () => rpc('get_email_notify');
+export const setEmailNotify = on => rpc('set_email_notify', { p_on: on });

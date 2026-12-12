@@ -147,6 +147,8 @@ export async function loadInbox() {
 export async function markRead(ids) {
   return must(await sb.rpc('inbox_mark_read', { p_ids: ids || null }));
 }
+export async function getEmailNotify() { return must(await sb.rpc('get_email_notify')); }
+export async function setEmailNotify(on) { return must(await sb.rpc('set_email_notify', { p_on: on })); }
 
 export async function peekNextNo(prefix) {
   return must(await sb.rpc('peek_next_job_no', { p_prefix: prefix || 'SQ' }));

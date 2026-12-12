@@ -214,6 +214,7 @@ function TopBar({ ctx, view, rows, switchMode }) {
 function Bell() {
   const [items, setItems] = useState([]);
   const [open, setOpen] = useState(false);
+  const [mail, setMail] = useState(null);   // null = ยังไม่โหลด / ยังไม่ได้รัน 007
   const box = useRef();
   const load = useCallback(() => api.loadInbox().then(setItems).catch(() => {}), []);
   useEffect(() => {
@@ -231,7 +232,7 @@ function Bell() {
   }
   return html`<div class="bell" ref=${box}>
     <button class="icon-btn" aria-label=${'การแจ้งเตือน' + (unread.length ? ` (${unread.length} ใหม่)` : '')}
-      aria-expanded=${open} onClick=${() => { setOpen(!open); if (!open) load(); }}>
+      aria-expanded=${open} onClick=${() => { setOpen(!open); if (!open) { load(); api.getEmailNotify().then(setMail).catch(() => {}); } }}>
       <${Icon} n="bell" />${unread.length > 0 && html`<span class="bell-dot">${unread.length > 9 ? '9+' : unread.length}</span>`}</button>
     ${open && html`<div class="bell-panel">
       <div class="bell-head"><b>การแจ้งเตือน</b>
@@ -239,6 +240,9 @@ function Bell() {
       ${!items.length && html`<p class="muted small pad">ยังไม่มีการแจ้งเตือน</p>`}
       ${items.map(i => html`<button key=${i.id} class=${'bell-item' + (i.read_at ? '' : ' unread')} onClick=${() => openItem(i)}>
         <div class="small"><b>${i.job_no || ''}</b> ${i.message}</div><div class="muted xsmall">${fmtDT(i.created_at)}</div></button>`)}
+      ${mail !== null && html`<label class="bell-mail"><input type="checkbox" checked=${mail}
+        onChange=${async e => { const v = e.target.checked; setMail(v); try { await api.setEmailNotify(v); } catch (err) { setMail(!v); fail(err); } }} />
+        ส่งการแจ้งเตือนที่ยังไม่ได้อ่านทางอีเมลด้วย</label>`}
     </div>`}
   </div>`;
 }

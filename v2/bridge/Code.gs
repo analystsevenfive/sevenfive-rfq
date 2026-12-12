@@ -20,6 +20,8 @@
  *   APP_URL               URL เว็บใหม่ (ใส่ในอีเมลแจ้งเตือน) เช่น https://sevenfive-rfq.pages.dev
  *   TECH_DB_ID            ID ชีตเดิมของแผนกช่าง (MASTER_JOB) — ไม่ตั้ง = ไม่ sync งานช่าง
  *   TECH_SYNC             'on' = เปิด sync งานช่าง (ตรวจหัวคอลัมน์ด้วย checkTechSheet ก่อน)
+ *   EMAIL_DIGEST          'on' = ส่งอีเมลสรุปการแจ้งเตือนจากกระดิ่ง (ทดสอบด้วย testInboxDigest)
+ *   EMAIL_EVERY_MIN       ส่งอีเมลสรุปทุกกี่นาที (ค่าเริ่มต้น 10)
  *******************************************************************************/
 
 const TZ = 'Asia/Bangkok';
@@ -61,6 +63,7 @@ function setupDefaultProperties() {
     SALES_FILE_ID: '1cL50nCszmQkYrhRIdDQw9O7a4oIMTeYupLQRXOjrxEc',     // BaseAll
     PRODUCT_FILE_ID: '1Z48qT3LXYozhlh_ZBHzn9e4x1kfX_bOLHQtaksj-ZXU',   // Main Product
     APPROVAL_EMAIL: 'analyst.sevenfive@gmail.com',
+    APP_URL: 'https://snowy-unit-5e0d.mktteamsevenfive.workers.dev',
     TECH_DB_ID: '1QG4ehTH9pj4v1bYNJTI9AKW8aOOCm56y2jFNcqshKZM'   // ชีตแผนกช่าง (SPREADSHEET_ID ใน technician/code.js)
   };
   const props = PropertiesService.getScriptProperties();
@@ -191,6 +194,7 @@ function pushTick() {
   if (!lock.tryLock(5000)) return;
   try {
     sendPendingNotifications_();
+    try { sendInboxDigests_(); } catch (err) { console.log('digest', err); }
     pushDirtyJobsToSheet_();
     if (techOn_()) pushDirtyTechJobs_();
   } finally {
@@ -243,6 +247,116 @@ function sendPendingNotifications_() {
     }
   });
 }
+
+/*******************************************************************************
+ * 2.5) อีเมลสรุปการแจ้งเตือน (จากกระดิ่งในเว็บ)
+ *   EMAIL_DIGEST = on เพื่อเปิด · ส่งทุก EMAIL_EVERY_MIN นาที (ค่าเริ่มต้น 10)
+ *   ส่งเฉพาะรายการที่ยังไม่ได้อ่านบนเว็บ และเกิดมาแล้วเกิน 3 นาที (ให้โอกาสเห็นบนเว็บก่อน)
+ *   คนละหนึ่งฉบับต่อรอบ · ผู้ใช้ปิดรับเองได้จากกระดิ่ง (app_users.email_notify)
+ *******************************************************************************/
+const DIGEST_DELAY_MIN = 3;
+const DIGEST_MIN_QUOTA = 10;   // เหลือโควตาส่งอีเมลของวันน้อยกว่านี้ = หยุด เก็บไว้ให้อีเมลงานใหม่ของแผนกขาย
+
+function digestOn_() { return String(prop_('EMAIL_DIGEST', true) || '').toLowerCase() === 'on'; }
+
+function sendInboxDigests_(force) {
+  if (!digestOn_()) return 0;
+  const props = PropertiesService.getScriptProperties();
+  const every = Math.max(1, Number(prop_('EMAIL_EVERY_MIN', true)) || 10);
+  const last = Number(props.getProperty('LAST_DIGEST_AT') || 0);
+  if (!force && Date.now() - last < every * 60000) return 0;
+  props.setProperty('LAST_DIGEST_AT', String(Date.now()));
+
+  const cutoff = new Date(Date.now() - DIGEST_DELAY_MIN * 60000).toISOString();
+  const items = sbGet_('inbox?select=id,recipient_email,job_no,kind,message,created_at' +
+    '&emailed_at=is.null&read_at=is.null&created_at=lt.' + enc_(cutoff) + '&order=created_at&limit=500');
+  if (!items.length) return 0;
+
+  const byUser = {};
+  items.forEach(function (i) { (byUser[i.recipient_email] = byUser[i.recipient_email] || []).push(i); });
+  const emails = Object.keys(byUser);
+  const users = {};
+  sbGet_('app_users?select=email,display_name,dept,active,email_notify&email=in.(' +
+    emails.map(function (e) { return '"' + e.replace(/"/g, '') + '"'; }).join(',') + ')')
+    .forEach(function (u) { users[u.email] = u; });
+
+  let sent = 0;
+  emails.forEach(function (email) {
+    const list = byUser[email], u = users[email];
+    const ids = list.map(function (i) { return i.id; });
+    // ปิดรับ / ไม่ใช้งานแล้ว / ไม่พบผู้ใช้ → ถือว่าจัดการแล้ว ไม่ต้องวนมาดูอีก
+    if (!u || !u.active || !u.email_notify) {
+      sbPatch_('inbox?id=in.(' + ids.join(',') + ')', { emailed_at: new Date().toISOString() });
+      return;
+    }
+    if (MailApp.getRemainingDailyQuota() < DIGEST_MIN_QUOTA) {
+      console.log('digest: โควตาอีเมลวันนี้ใกล้หมด เลื่อนไปรอบหน้า');
+      return;
+    }
+    try {
+      const msg = digestMessage_(u, list);
+      MailApp.sendEmail({ to: email, subject: msg.subject, body: msg.text, htmlBody: msg.html,
+        name: 'ระบบขอราคา Seven Five' });
+      sbPatch_('inbox?id=in.(' + ids.join(',') + ')', { emailed_at: new Date().toISOString() });
+      sent++;
+    } catch (err) {
+      console.log('digest', email, err);
+    }
+  });
+  return sent;
+}
+
+// ลิงก์เปิดงานตามแผนกของผู้รับ
+function jobLink_(dept, jobNo) {
+  const base = String(prop_('APP_URL', true) || '').replace(/\/+$/, '');
+  if (!base) return '';
+  const page = dept === 'SALES' ? '/sales/' : dept === 'TECH' ? '/tech/' : '/desk/';
+  return base + page + (jobNo ? '#/job/' + encodeURIComponent(jobNo) : '');
+}
+
+function digestMessage_(u, list) {
+  const esc = function (s) {
+    return String(s === null || s === undefined ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  };
+  const when = function (iso) { return Utilities.formatDate(new Date(iso), TZ, 'd/M HH:mm'); };
+  const jobs = {};
+  list.forEach(function (i) { if (i.job_no) jobs[i.job_no] = true; });
+  const jobNos = Object.keys(jobs);
+  const subject = '[ระบบขอราคา] แจ้งเตือน ' + list.length + ' รายการ' +
+    (jobNos.length ? ' · ' + jobNos.slice(0, 3).join(', ') + (jobNos.length > 3 ? ' …' : '') : '');
+  const home = jobLink_(u.dept, '');
+  const text = ['เรียน ' + (u.display_name || u.email), '', 'มีการแจ้งเตือนที่ยังไม่ได้อ่าน ' + list.length + ' รายการ:', '']
+    .concat(list.map(function (i) {
+      return '• ' + when(i.created_at) + '  ' + (i.job_no ? i.job_no + ' — ' : '') + i.message +
+        (i.job_no && home ? '\n  ' + jobLink_(u.dept, i.job_no) : '');
+    }))
+    .concat(['', home ? 'เปิดระบบ: ' + home : '', 'ปิดการรับอีเมลได้ที่กระดิ่งแจ้งเตือนในเว็บ']).join('\n');
+  const rows = list.map(function (i) {
+    const link = i.job_no ? jobLink_(u.dept, i.job_no) : '';
+    const job = i.job_no ? (link ? '<a href="' + esc(link) + '" style="color:#1d4ed8;font-weight:600">' + esc(i.job_no) + '</a>' : '<b>' + esc(i.job_no) + '</b>') : '';
+    return '<tr><td style="padding:8px 10px;border-bottom:1px solid #eee;color:#666;white-space:nowrap;vertical-align:top">' + esc(when(i.created_at)) +
+      '</td><td style="padding:8px 10px;border-bottom:1px solid #eee;white-space:nowrap;vertical-align:top">' + job +
+      '</td><td style="padding:8px 10px;border-bottom:1px solid #eee">' + esc(i.message) + '</td></tr>';
+  }).join('');
+  const html = '<div style="font-family:Tahoma,sans-serif;font-size:14px;color:#222;max-width:640px">' +
+    '<p>เรียน ' + esc(u.display_name || u.email) + '</p>' +
+    '<p>มีการแจ้งเตือนที่ยังไม่ได้อ่าน <b>' + list.length + '</b> รายการ</p>' +
+    '<table style="border-collapse:collapse;width:100%">' + rows + '</table>' +
+    (home ? '<p style="margin-top:18px"><a href="' + esc(home) + '" style="background:#1d4ed8;color:#fff;padding:9px 16px;border-radius:6px;text-decoration:none">เปิดระบบ</a></p>' : '') +
+    '<p style="color:#888;font-size:12px;margin-top:18px">อีเมลนี้ส่งอัตโนมัติ · ปิดการรับอีเมลได้ที่กระดิ่งแจ้งเตือนในเว็บ</p></div>';
+  return { subject: subject, text: text, html: html };
+}
+
+/** รันเองเพื่อทดสอบ: ส่งอีเมลสรุปทันที (ไม่รอรอบ) และบอกจำนวนที่ส่ง */
+function testInboxDigest() {
+  if (!digestOn_()) return log_('ยังไม่ได้ตั้ง EMAIL_DIGEST = on ใน Script Properties');
+  const n = sendInboxDigests_(true);
+  return log_('ส่งอีเมลสรุป ' + n + ' ฉบับ · โควตาอีเมลที่เหลือวันนี้ ' + MailApp.getRemainingDailyQuota() +
+    (n ? '' : '\n(ไม่มีรายการค้าง: ต้องเป็นแจ้งเตือนที่ยังไม่อ่าน และเกิดมาแล้วเกิน ' + DIGEST_DELAY_MIN + ' นาที)'));
+}
+function log_(s) { console.log(s); return s; }
 
 function pushDirtyJobsToSheet_() {
   const jobs = sbGet_('jobs?select=*&sheet_dirty=eq.true&doc_type=eq.SQ&order=created_at&limit=30');

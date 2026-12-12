@@ -225,6 +225,8 @@ textarea.in { height: auto; padding: 10px; resize: vertical; }
 .bell-item.unread b::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 99px; background: #C2410C; margin-right: 6px; vertical-align: middle; }
 
 .bell-panel .pad { padding: 12px 14px; margin: 0; }
+.bell-mail { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line-soft); font-size: 13px; color: var(--muted); cursor: pointer; position: sticky; bottom: 0; background: var(--card); }
+.bell-mail input { width: 16px; height: 16px; accent-color: var(--brand); }
 
 /* ---------- แผนกช่าง (/tech/) */
 .tag.type-QT { background: #E4EEF9; color: #1D4F86; }
